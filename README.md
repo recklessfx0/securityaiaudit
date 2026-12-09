@@ -54,7 +54,7 @@ It is built around four ideas:
 - **Safe defaults.** Scanners run offline by default, secrets are redacted to first 4 + last 2 characters,
   the pack and its deliberately vulnerable eval files are excluded from target scans, and dynamic testing
   is opt-in only for an authorised target.
-- **Consent-first tooling.** A cross-platform catalog of 88 optional tools (`tools.json`, `audit.py tools`)
+- **Consent-first tooling.** A cross-platform catalog of 94 optional tools (`tools.json`, `audit.py tools`)
   covers secrets, SAST, SCA/SBOM, IaC, DAST/API, LLM, mobile, database, cache, host, network, debug, cloud and
   supply chain. Nothing is installed automatically; the agent must show the plan and get approval before
   running any external tool.
@@ -68,7 +68,7 @@ It is built around four ideas:
 
 - **Python 3.8+** for the toolkit (standard library only; no pip installs required).
 - **Git** is recommended but not required (history and diff modes use it).
-- **Scanners are optional and consent-first.** The catalog in `security-audit/tooling/tools.json` lists 88
+- **Scanners are optional and consent-first.** The catalog in `security-audit/tooling/tools.json` lists 94
   tools with Windows/Linux/macOS support and install hints. Nothing is installed automatically; the agent
   shows the plan and asks before running one. Built-in sweeps always work without external tools.
 - An agent that can read files and execute commands (Claude Code, Codex, Cursor, Gemini CLI, etc.).
@@ -309,7 +309,7 @@ This is not a compliance certification. See the disclaimer.
 
 ## Tooling: optional, cross-platform, consent-first
 
-The catalog is [`security-audit/tooling/tools.json`](security-audit/tooling/tools.json) — 88 tools across
+The catalog is [`security-audit/tooling/tools.json`](security-audit/tooling/tools.json) — 94 tools across
 secrets, SAST, SCA/SBOM, IaC/containers, DAST/API, LLM, mobile, database, cache, host, network, debug, cloud
 and supply chain, each with Windows/Linux/macOS support, install hints, risk class and network use.
 
@@ -451,7 +451,7 @@ security-audit/
   learning/                            proposal template, review template, improvement loop
   languages/   php python javascript-typescript java-kotlin csharp-dotnet go ruby-rails rust c-cpp shell-bash sql-databases enforcescript-arma-reforger
   frameworks/  laravel wordpress-woocommerce custom-php-mvc django-flask-fastapi nextjs-express-node spring-boot discord-bots question2answer-cms
-  tooling/     audit.py · audit.cmd · tools.json (88 optional tools) · run-scanners.sh · semgrep/custom-rules.yml (19 rules) · check-pack.py · test_audit.py
+  tooling/     audit.py · audit.cmd · tools.json (94 optional tools) · run-scanners.sh · semgrep/custom-rules.yml (19 rules) · check-pack.py · test_audit.py
   templates/   report · finding · inventory · threat-model · coverage · findings.schema.json · findings.example.json
   evals/       seeded fixtures + traps + prompt-injection canary + score.py
 ```

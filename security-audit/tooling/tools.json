@@ -2695,6 +2695,186 @@
         "16-databases.md"
       ],
       "notes": "Read-only connection; generated docs can expose schema names/PII columns, handle accordingly."
+    },
+    {
+      "id": "drizzle-kit",
+      "name": "Drizzle Kit",
+      "category": "database",
+      "description": "Drizzle schema/migration inspection and generation.",
+      "platforms": [
+        "windows",
+        "linux",
+        "macos"
+      ],
+      "languages": [
+        "javascript-typescript"
+      ],
+      "binary": "drizzle-kit",
+      "auto": false,
+      "network": false,
+      "risk": "read-only",
+      "output": "text",
+      "command": "npx drizzle-kit check",
+      "install": {
+        "windows": "npm install -D drizzle-kit",
+        "linux": "npm install -D drizzle-kit",
+        "macos": "npm install -D drizzle-kit"
+      },
+      "url": "https://orm.drizzle.team/",
+      "modules": [
+        "16-databases.md"
+      ],
+      "notes": "Inspect generated migrations; do not push to a live database without approval."
+    },
+    {
+      "id": "sqitch",
+      "name": "Sqitch",
+      "category": "database",
+      "description": "Database-native change management with dependency-aware migrations.",
+      "platforms": [
+        "windows",
+        "linux",
+        "macos"
+      ],
+      "languages": [
+        "*"
+      ],
+      "binary": "sqitch",
+      "auto": false,
+      "network": false,
+      "risk": "read-only",
+      "output": "text",
+      "command": "sqitch status",
+      "install": {
+        "windows": "install Strawberry Perl + sqitch",
+        "linux": "package or cpanm App::Sqitch",
+        "macos": "brew install sqitch"
+      },
+      "url": "https://sqitch.org/",
+      "modules": [
+        "16-databases.md"
+      ],
+      "notes": "Status/log/verify only; deploy/revert require a database and approval."
+    },
+    {
+      "id": "dbmate",
+      "name": "dbmate",
+      "category": "database",
+      "description": "Lightweight, framework-agnostic migration tool.",
+      "platforms": [
+        "windows",
+        "linux",
+        "macos"
+      ],
+      "languages": [
+        "*"
+      ],
+      "binary": "dbmate",
+      "auto": false,
+      "network": false,
+      "risk": "read-only",
+      "output": "text",
+      "command": "dbmate status",
+      "install": {
+        "windows": "download the release",
+        "linux": "download the release",
+        "macos": "brew install dbmate"
+      },
+      "url": "https://github.com/amacneil/dbmate",
+      "modules": [
+        "16-databases.md"
+      ],
+      "notes": "Status/up-to-date first; migrate/rollback need a database and approval."
+    },
+    {
+      "id": "valkey-cli",
+      "name": "valkey-cli",
+      "category": "cache",
+      "description": "Valkey client for read-only INFO/CONFIG/ACL inspection.",
+      "platforms": [
+        "windows",
+        "linux",
+        "macos"
+      ],
+      "languages": [
+        "*"
+      ],
+      "binary": "valkey-cli",
+      "auto": false,
+      "network": true,
+      "risk": "network",
+      "output": "text",
+      "command": "valkey-cli -h host INFO server",
+      "install": {
+        "windows": "use WSL or the release build",
+        "linux": "package or release",
+        "macos": "brew install valkey"
+      },
+      "url": "https://valkey.io/",
+      "modules": [
+        "databases/redis-valkey.md"
+      ],
+      "notes": "Same rules as redis-cli: no destructive commands."
+    },
+    {
+      "id": "sqlpackage",
+      "name": "sqlpackage",
+      "category": "database",
+      "description": "SQL Server DACPAC/BACPAC schema extraction and comparison.",
+      "platforms": [
+        "windows",
+        "linux",
+        "macos"
+      ],
+      "languages": [
+        "csharp-dotnet"
+      ],
+      "binary": "sqlpackage",
+      "auto": false,
+      "network": true,
+      "risk": "network",
+      "output": "text",
+      "command": "sqlpackage /Action:Extract /SourceConnectionString:\"...\" /TargetFile:schema.dacpac",
+      "install": {
+        "windows": "download sqlpackage",
+        "linux": "download sqlpackage",
+        "macos": "download sqlpackage"
+      },
+      "url": "https://learn.microsoft.com/sql/tools/sqlpackage/",
+      "modules": [
+        "databases/sqlserver.md"
+      ],
+      "notes": "Extract to a file; do not publish/deploy during an audit."
+    },
+    {
+      "id": "schemaspy",
+      "name": "SchemaSpy",
+      "category": "database",
+      "description": "Database schema documentation and relationship analysis.",
+      "platforms": [
+        "windows",
+        "linux",
+        "macos"
+      ],
+      "languages": [
+        "*"
+      ],
+      "binary": "schemaspy",
+      "auto": false,
+      "network": true,
+      "risk": "network",
+      "output": "html",
+      "command": "schemaspy -t pgsql -db db -host host -u readonly -o out/",
+      "install": {
+        "windows": "download the release",
+        "linux": "download the release",
+        "macos": "download the release"
+      },
+      "url": "https://schemaspy.org/",
+      "modules": [
+        "16-databases.md"
+      ],
+      "notes": "Use a read-only account; reports may contain sensitive schema names."
     }
   ]
 }
