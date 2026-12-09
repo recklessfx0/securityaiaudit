@@ -27,6 +27,7 @@ $AUDIT tools --installed                # optional cross-platform tools; nothing
 $AUDIT init <target> --mode standard    # report skeleton: findings.json, coverage.md, inventory.md, raw/
 $AUDIT scan <target> --plan             # propose external tools; ask the owner before running them
 $AUDIT scan <target> --native-only      # built-in sweeps only (no external tools)
+$AUDIT db <target>                      # static database design/migration/query/cache candidates
 $AUDIT new-finding <target> ...         # one finding as soon as it has a trace
 $AUDIT validate <target>                # schema + file:line evidence + secret redaction + consistency
 $AUDIT finish <target>                  # validate + learn + render + summary.json
@@ -78,8 +79,9 @@ line is out of range). Cite the exact line that carries the sink, not the top of
 
 ## 5. Coverage ledger (never claim "no vulnerabilities")
 Maintain `security-audit-report/coverage.md`: every directory/entry point → `reviewed fully | skimmed | not reviewed | out of scope` + reason.
-Big repos: rank by risk and review in this order: authn/session → authz/object access → payment/credits/money → file upload/download →
-deserialisation/templating/eval/exec → admin & internal tools → webhooks/crons/queues → API handlers → installers/migrations → CI/CD & Dockerfiles → the rest.
+Big repos: rank by risk and review in this order: authn/session → authz/object access → payment/credits/money →
+database schemas/migrations/queries/caches → file upload/download → deserialisation/templating/eval/exec → admin &
+internal tools → webhooks/crons/queues → API handlers → installers/migrations → CI/CD & Dockerfiles → the rest.
 Final statement must be: "No further issues were identified **within the reviewed coverage**; residual risk: …".
 
 ## 6. Severity & priority
@@ -123,6 +125,8 @@ If you find a live-looking secret: report location + type + redacted preview (fi
   never `pass`. The report ends with the reviewed-coverage statement and residual risk.
 - Scanners that ran are listed in `coverage.md`/`raw/_tools.tsv`; skipped/declined tools are named as such;
   `raw/_consent.json` records the owner's tool decision.
+- If databases were detected, `16-databases.md` + each engine module were reviewed, `audit.py db` was run,
+  and every candidate was refuted or recorded with evidence.
 - `audit.py finish` has saved `REPORT.md`, `findings/F-###.md`, `summary.json` and `learning.md`.
 - No full secrets, no pack/self findings, no invented CVE ids, versions, lines or tool output.
 

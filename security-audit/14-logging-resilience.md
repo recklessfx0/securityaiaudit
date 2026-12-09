@@ -19,3 +19,8 @@
 
 ## Resilience / DoS (CWE-400/770)
 Request body/upload limits, pagination caps, regex timeouts, zip-bomb limits (ratio/size/files count), image dimension limits, queue back-pressure, per-tenant quotas, cache stampede protection, expensive endpoints behind auth + rate limit.
+
+## Database logging and resilience
+Database audit logs (DDL, privilege changes, auth failures, sensitive reads), slow-query/lock monitoring,
+backup age, replication lag, connection exhaustion, deadlocks and restore drills. See `16-databases.md` and the
+engine module; a database without tested restores and alerting is a resilience gap even when the app logs look fine.

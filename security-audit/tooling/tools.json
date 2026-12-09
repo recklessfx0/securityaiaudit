@@ -22,7 +22,9 @@
     "network",
     "debug",
     "cloud",
-    "supply-chain"
+    "supply-chain",
+    "database",
+    "cache"
   ],
   "tools": [
     {
@@ -30,8 +32,14 @@
       "name": "Gitleaks",
       "category": "secrets",
       "description": "Fast secret scanning for working trees and git history, with redacted JSON output.",
-      "platforms": ["windows", "linux", "macos"],
-      "languages": ["*"],
+      "platforms": [
+        "windows",
+        "linux",
+        "macos"
+      ],
+      "languages": [
+        "*"
+      ],
       "binary": "gitleaks",
       "auto": true,
       "network": false,
@@ -44,7 +52,10 @@
         "macos": "brew install gitleaks"
       },
       "url": "https://github.com/gitleaks/gitleaks",
-      "modules": ["08-crypto-secrets.md", "09-supply-chain-cicd.md"],
+      "modules": [
+        "08-crypto-secrets.md",
+        "09-supply-chain-cicd.md"
+      ],
       "notes": "Use --no-git when the target is not a git work tree; this project always runs it with redaction."
     },
     {
@@ -52,8 +63,14 @@
       "name": "TruffleHog",
       "category": "secrets",
       "description": "Secret scanning with git history, filesystem and verification support.",
-      "platforms": ["windows", "linux", "macos"],
-      "languages": ["*"],
+      "platforms": [
+        "windows",
+        "linux",
+        "macos"
+      ],
+      "languages": [
+        "*"
+      ],
       "binary": "trufflehog",
       "auto": true,
       "network": false,
@@ -66,7 +83,10 @@
         "macos": "brew install trufflehog"
       },
       "url": "https://github.com/trufflesecurity/trufflehog",
-      "modules": ["08-crypto-secrets.md", "09-supply-chain-cicd.md"],
+      "modules": [
+        "08-crypto-secrets.md",
+        "09-supply-chain-cicd.md"
+      ],
       "notes": "Always use --no-verification so secrets are never sent to a live service; output is redacted by this project."
     },
     {
@@ -74,8 +94,14 @@
       "name": "detect-secrets",
       "category": "secrets",
       "description": "Yelp's baseline-oriented secret scanner with plugin support.",
-      "platforms": ["windows", "linux", "macos"],
-      "languages": ["*"],
+      "platforms": [
+        "windows",
+        "linux",
+        "macos"
+      ],
+      "languages": [
+        "*"
+      ],
       "binary": "detect-secrets",
       "auto": false,
       "network": false,
@@ -88,7 +114,9 @@
         "macos": "pipx install detect-secrets"
       },
       "url": "https://github.com/Yelp/detect-secrets",
-      "modules": ["08-crypto-secrets.md"],
+      "modules": [
+        "08-crypto-secrets.md"
+      ],
       "notes": "Manual tool; review the baseline before committing it."
     },
     {
@@ -96,8 +124,14 @@
       "name": "Secretlint",
       "category": "secrets",
       "description": "Pluggable secret scanner for repositories and files.",
-      "platforms": ["windows", "linux", "macos"],
-      "languages": ["*"],
+      "platforms": [
+        "windows",
+        "linux",
+        "macos"
+      ],
+      "languages": [
+        "*"
+      ],
       "binary": "secretlint",
       "auto": false,
       "network": false,
@@ -110,7 +144,9 @@
         "macos": "npm install -g secretlint @secretlint/secretlint-rule-preset-recommend"
       },
       "url": "https://github.com/secretlint/secretlint",
-      "modules": ["08-crypto-secrets.md"],
+      "modules": [
+        "08-crypto-secrets.md"
+      ],
       "notes": "Node.js tool; useful when the repository already uses the JavaScript ecosystem."
     },
     {
@@ -118,8 +154,14 @@
       "name": "Semgrep",
       "category": "sast",
       "description": "Multi-language pattern and dataflow SAST with community and custom rules.",
-      "platforms": ["windows", "linux", "macos"],
-      "languages": ["*"],
+      "platforms": [
+        "windows",
+        "linux",
+        "macos"
+      ],
+      "languages": [
+        "*"
+      ],
       "binary": "semgrep",
       "auto": true,
       "network": true,
@@ -132,7 +174,12 @@
         "macos": "brew install semgrep"
       },
       "url": "https://semgrep.dev/",
-      "modules": ["07-injection-and-input.md", "languages/php.md", "languages/python.md", "languages/javascript-typescript.md"],
+      "modules": [
+        "07-injection-and-input.md",
+        "languages/php.md",
+        "languages/python.md",
+        "languages/javascript-typescript.md"
+      ],
       "notes": "Registry configs need network; the bundled custom rules work offline. Results are hypotheses, not findings."
     },
     {
@@ -140,8 +187,20 @@
       "name": "CodeQL",
       "category": "sast",
       "description": "Deep semantic code analysis with compiled databases and security query suites.",
-      "platforms": ["windows", "linux", "macos"],
-      "languages": ["javascript-typescript", "python", "java-kotlin", "csharp-dotnet", "go", "c-cpp", "ruby-rails"],
+      "platforms": [
+        "windows",
+        "linux",
+        "macos"
+      ],
+      "languages": [
+        "javascript-typescript",
+        "python",
+        "java-kotlin",
+        "csharp-dotnet",
+        "go",
+        "c-cpp",
+        "ruby-rails"
+      ],
       "binary": "codeql",
       "auto": false,
       "network": true,
@@ -154,7 +213,9 @@
         "macos": "download the CodeQL CLI bundle from GitHub"
       },
       "url": "https://codeql.github.com/",
-      "modules": ["07-injection-and-input.md"],
+      "modules": [
+        "07-injection-and-input.md"
+      ],
       "notes": "Heavy; requires build steps for compiled languages. Use only when the project owner agrees."
     },
     {
@@ -162,8 +223,14 @@
       "name": "Bandit",
       "category": "sast",
       "description": "Python AST-based security linter.",
-      "platforms": ["windows", "linux", "macos"],
-      "languages": ["python"],
+      "platforms": [
+        "windows",
+        "linux",
+        "macos"
+      ],
+      "languages": [
+        "python"
+      ],
       "binary": "bandit",
       "auto": true,
       "network": false,
@@ -176,7 +243,10 @@
         "macos": "brew install bandit or pipx install bandit"
       },
       "url": "https://github.com/PyCQA/bandit",
-      "modules": ["languages/python.md", "07-injection-and-input.md"],
+      "modules": [
+        "languages/python.md",
+        "07-injection-and-input.md"
+      ],
       "notes": "Static only; triage every hit through REFUTE."
     },
     {
@@ -184,8 +254,14 @@
       "name": "Ruff",
       "category": "sast",
       "description": "Very fast Python linter with the S (flake8-bandit) security rules.",
-      "platforms": ["windows", "linux", "macos"],
-      "languages": ["python"],
+      "platforms": [
+        "windows",
+        "linux",
+        "macos"
+      ],
+      "languages": [
+        "python"
+      ],
       "binary": "ruff",
       "auto": false,
       "network": false,
@@ -198,7 +274,9 @@
         "macos": "brew install ruff"
       },
       "url": "https://docs.astral.sh/ruff/",
-      "modules": ["languages/python.md"],
+      "modules": [
+        "languages/python.md"
+      ],
       "notes": "Faster than Bandit but with fewer checks; use either, not both by default."
     },
     {
@@ -206,8 +284,14 @@
       "name": "njsscan",
       "category": "sast",
       "description": "Semantic-aware Node.js security scanner.",
-      "platforms": ["windows", "linux", "macos"],
-      "languages": ["javascript-typescript"],
+      "platforms": [
+        "windows",
+        "linux",
+        "macos"
+      ],
+      "languages": [
+        "javascript-typescript"
+      ],
       "binary": "njsscan",
       "auto": false,
       "network": false,
@@ -220,7 +304,9 @@
         "macos": "pipx install njsscan"
       },
       "url": "https://github.com/ajinabraham/njsscan",
-      "modules": ["languages/javascript-typescript.md"],
+      "modules": [
+        "languages/javascript-typescript.md"
+      ],
       "notes": "Useful for Express/Node applications."
     },
     {
@@ -228,8 +314,14 @@
       "name": "Psalm",
       "category": "sast",
       "description": "PHP static analysis with a dedicated taint-analysis mode.",
-      "platforms": ["windows", "linux", "macos"],
-      "languages": ["php"],
+      "platforms": [
+        "windows",
+        "linux",
+        "macos"
+      ],
+      "languages": [
+        "php"
+      ],
       "binary": "psalm",
       "auto": true,
       "network": false,
@@ -242,7 +334,10 @@
         "macos": "composer require --dev vimeo/psalm"
       },
       "url": "https://psalm.dev/",
-      "modules": ["languages/php.md", "frameworks/laravel.md"],
+      "modules": [
+        "languages/php.md",
+        "frameworks/laravel.md"
+      ],
       "notes": "Best free PHP taint tracker. Run from the project root after Composer install."
     },
     {
@@ -250,8 +345,14 @@
       "name": "PHPStan",
       "category": "sast",
       "description": "PHP static analyser; security derives from type and flow checks at high levels.",
-      "platforms": ["windows", "linux", "macos"],
-      "languages": ["php"],
+      "platforms": [
+        "windows",
+        "linux",
+        "macos"
+      ],
+      "languages": [
+        "php"
+      ],
       "binary": "phpstan",
       "auto": true,
       "network": false,
@@ -264,7 +365,10 @@
         "macos": "composer require --dev phpstan/phpstan"
       },
       "url": "https://phpstan.org/",
-      "modules": ["languages/php.md", "frameworks/laravel.md"],
+      "modules": [
+        "languages/php.md",
+        "frameworks/laravel.md"
+      ],
       "notes": "Use Larastan for Laravel projects; high levels can be noisy, triage carefully."
     },
     {
@@ -272,8 +376,14 @@
       "name": "gosec",
       "category": "sast",
       "description": "Go security checker for common insecure constructs.",
-      "platforms": ["windows", "linux", "macos"],
-      "languages": ["go"],
+      "platforms": [
+        "windows",
+        "linux",
+        "macos"
+      ],
+      "languages": [
+        "go"
+      ],
       "binary": "gosec",
       "auto": true,
       "network": false,
@@ -286,7 +396,9 @@
         "macos": "brew install gosec"
       },
       "url": "https://github.com/securego/gosec",
-      "modules": ["languages/go.md"],
+      "modules": [
+        "languages/go.md"
+      ],
       "notes": "Exclude generated and vendor code."
     },
     {
@@ -294,8 +406,14 @@
       "name": "Brakeman",
       "category": "sast",
       "description": "Rails-specific static analysis for common web vulnerabilities.",
-      "platforms": ["windows", "linux", "macos"],
-      "languages": ["ruby-rails"],
+      "platforms": [
+        "windows",
+        "linux",
+        "macos"
+      ],
+      "languages": [
+        "ruby-rails"
+      ],
       "binary": "brakeman",
       "auto": true,
       "network": false,
@@ -308,7 +426,9 @@
         "macos": "brew install brakeman or gem install brakeman"
       },
       "url": "https://brakemanscanner.org/",
-      "modules": ["languages/ruby-rails.md"],
+      "modules": [
+        "languages/ruby-rails.md"
+      ],
       "notes": "Run from the Rails application root."
     },
     {
@@ -316,8 +436,14 @@
       "name": "ShellCheck",
       "category": "sast",
       "description": "Static analysis for shell scripts, including quoting and injection mistakes.",
-      "platforms": ["windows", "linux", "macos"],
-      "languages": ["shell-bash"],
+      "platforms": [
+        "windows",
+        "linux",
+        "macos"
+      ],
+      "languages": [
+        "shell-bash"
+      ],
       "binary": "shellcheck",
       "auto": true,
       "network": false,
@@ -330,7 +456,9 @@
         "macos": "brew install shellcheck"
       },
       "url": "https://www.shellcheck.net/",
-      "modules": ["languages/shell-bash.md"],
+      "modules": [
+        "languages/shell-bash.md"
+      ],
       "notes": "Run on deployment and CI scripts too, not only application scripts."
     },
     {
@@ -338,8 +466,14 @@
       "name": "PSScriptAnalyzer",
       "category": "sast",
       "description": "PowerShell static analysis and security rules.",
-      "platforms": ["windows", "linux", "macos"],
-      "languages": ["shell-bash"],
+      "platforms": [
+        "windows",
+        "linux",
+        "macos"
+      ],
+      "languages": [
+        "shell-bash"
+      ],
       "binary": "Invoke-ScriptAnalyzer",
       "auto": false,
       "network": false,
@@ -352,7 +486,9 @@
         "macos": "Install-Module PSScriptAnalyzer -Scope CurrentUser (PowerShell 7+)"
       },
       "url": "https://github.com/PowerShell/PSScriptAnalyzer",
-      "modules": ["languages/shell-bash.md"],
+      "modules": [
+        "languages/shell-bash.md"
+      ],
       "notes": "PowerShell cmdlet, not a standalone binary."
     },
     {
@@ -360,8 +496,14 @@
       "name": "Bearer",
       "category": "sast",
       "description": "Security and privacy scanner with data-flow rules across many languages.",
-      "platforms": ["windows", "linux", "macos"],
-      "languages": ["*"],
+      "platforms": [
+        "windows",
+        "linux",
+        "macos"
+      ],
+      "languages": [
+        "*"
+      ],
       "binary": "bearer",
       "auto": false,
       "network": true,
@@ -374,7 +516,9 @@
         "macos": "brew install bearer/tap/bearer"
       },
       "url": "https://github.com/Bearer/bearer",
-      "modules": ["07-injection-and-input.md"],
+      "modules": [
+        "07-injection-and-input.md"
+      ],
       "notes": "Cloud features are optional; verify what leaves the machine before enabling them."
     },
     {
@@ -382,8 +526,14 @@
       "name": "OSV-Scanner",
       "category": "sca",
       "description": "Dependency vulnerability scanning against the OSV database.",
-      "platforms": ["windows", "linux", "macos"],
-      "languages": ["*"],
+      "platforms": [
+        "windows",
+        "linux",
+        "macos"
+      ],
+      "languages": [
+        "*"
+      ],
       "binary": "osv-scanner",
       "auto": true,
       "network": true,
@@ -396,7 +546,9 @@
         "macos": "brew install osv-scanner"
       },
       "url": "https://github.com/google/osv-scanner",
-      "modules": ["09-supply-chain-cicd.md"],
+      "modules": [
+        "09-supply-chain-cicd.md"
+      ],
       "notes": "Needs network for the advisory database; offline mode is not available for this tool."
     },
     {
@@ -404,8 +556,14 @@
       "name": "Trivy",
       "category": "sca",
       "description": "Dependency, container and infrastructure scanner with SBOM support.",
-      "platforms": ["windows", "linux", "macos"],
-      "languages": ["*"],
+      "platforms": [
+        "windows",
+        "linux",
+        "macos"
+      ],
+      "languages": [
+        "*"
+      ],
       "binary": "trivy",
       "auto": true,
       "network": true,
@@ -418,7 +576,10 @@
         "macos": "brew install trivy"
       },
       "url": "https://trivy.dev/",
-      "modules": ["09-supply-chain-cicd.md", "10-infra-server-cloud.md"],
+      "modules": [
+        "09-supply-chain-cicd.md",
+        "10-infra-server-cloud.md"
+      ],
       "notes": "The secret scanner is deliberately not enabled in this pack; use a dedicated secret tool and redaction."
     },
     {
@@ -426,8 +587,14 @@
       "name": "Grype",
       "category": "sca",
       "description": "Vulnerability scanner for container images and filesystems.",
-      "platforms": ["windows", "linux", "macos"],
-      "languages": ["*"],
+      "platforms": [
+        "windows",
+        "linux",
+        "macos"
+      ],
+      "languages": [
+        "*"
+      ],
       "binary": "grype",
       "auto": false,
       "network": true,
@@ -440,7 +607,9 @@
         "macos": "brew install grype"
       },
       "url": "https://github.com/anchore/grype",
-      "modules": ["09-supply-chain-cicd.md"],
+      "modules": [
+        "09-supply-chain-cicd.md"
+      ],
       "notes": "Pairs well with Syft SBOMs."
     },
     {
@@ -448,8 +617,14 @@
       "name": "Syft",
       "category": "sbom",
       "description": "SBOM generator for source trees, containers and filesystems.",
-      "platforms": ["windows", "linux", "macos"],
-      "languages": ["*"],
+      "platforms": [
+        "windows",
+        "linux",
+        "macos"
+      ],
+      "languages": [
+        "*"
+      ],
       "binary": "syft",
       "auto": true,
       "network": false,
@@ -462,7 +637,9 @@
         "macos": "brew install syft"
       },
       "url": "https://github.com/anchore/syft",
-      "modules": ["09-supply-chain-cicd.md"],
+      "modules": [
+        "09-supply-chain-cicd.md"
+      ],
       "notes": "Store the SBOM with the report so the dependency set can be re-checked later."
     },
     {
@@ -470,8 +647,14 @@
       "name": "cdxgen",
       "category": "sbom",
       "description": "CycloneDX SBOM generator with broad language and package-manager support.",
-      "platforms": ["windows", "linux", "macos"],
-      "languages": ["*"],
+      "platforms": [
+        "windows",
+        "linux",
+        "macos"
+      ],
+      "languages": [
+        "*"
+      ],
       "binary": "cdxgen",
       "auto": false,
       "network": false,
@@ -484,7 +667,9 @@
         "macos": "npm install -g @cyclonedx/cdxgen"
       },
       "url": "https://github.com/CycloneDX/cdxgen",
-      "modules": ["09-supply-chain-cicd.md"],
+      "modules": [
+        "09-supply-chain-cicd.md"
+      ],
       "notes": "Useful when Syft does not recognise an ecosystem."
     },
     {
@@ -492,17 +677,30 @@
       "name": "npm audit",
       "category": "sca",
       "description": "Advisory check built into npm, using the lockfile.",
-      "platforms": ["windows", "linux", "macos"],
-      "languages": ["javascript-typescript"],
+      "platforms": [
+        "windows",
+        "linux",
+        "macos"
+      ],
+      "languages": [
+        "javascript-typescript"
+      ],
       "binary": "npm",
       "auto": true,
       "network": true,
       "risk": "network",
       "output": "json",
       "command": "npm audit --omit=dev --json",
-      "install": {"windows": "included with Node.js", "linux": "included with Node.js", "macos": "included with Node.js"},
+      "install": {
+        "windows": "included with Node.js",
+        "linux": "included with Node.js",
+        "macos": "included with Node.js"
+      },
       "url": "https://docs.npmjs.com/cli/v10/commands/npm-audit",
-      "modules": ["09-supply-chain-cicd.md", "languages/javascript-typescript.md"],
+      "modules": [
+        "09-supply-chain-cicd.md",
+        "languages/javascript-typescript.md"
+      ],
       "notes": "Requires package-lock.json; it talks to the npm registry."
     },
     {
@@ -510,17 +708,29 @@
       "name": "pnpm audit",
       "category": "sca",
       "description": "Advisory check for pnpm lockfiles.",
-      "platforms": ["windows", "linux", "macos"],
-      "languages": ["javascript-typescript"],
+      "platforms": [
+        "windows",
+        "linux",
+        "macos"
+      ],
+      "languages": [
+        "javascript-typescript"
+      ],
       "binary": "pnpm",
       "auto": true,
       "network": true,
       "risk": "network",
       "output": "json",
       "command": "pnpm audit --json",
-      "install": {"windows": "npm install -g pnpm", "linux": "npm install -g pnpm", "macos": "brew install pnpm"},
+      "install": {
+        "windows": "npm install -g pnpm",
+        "linux": "npm install -g pnpm",
+        "macos": "brew install pnpm"
+      },
       "url": "https://pnpm.io/cli/audit",
-      "modules": ["09-supply-chain-cicd.md"],
+      "modules": [
+        "09-supply-chain-cicd.md"
+      ],
       "notes": "Requires pnpm-lock.yaml."
     },
     {
@@ -528,17 +738,29 @@
       "name": "yarn npm audit",
       "category": "sca",
       "description": "Advisory check for Yarn lockfiles.",
-      "platforms": ["windows", "linux", "macos"],
-      "languages": ["javascript-typescript"],
+      "platforms": [
+        "windows",
+        "linux",
+        "macos"
+      ],
+      "languages": [
+        "javascript-typescript"
+      ],
       "binary": "yarn",
       "auto": true,
       "network": true,
       "risk": "network",
       "output": "json",
       "command": "yarn npm audit --json",
-      "install": {"windows": "npm install -g yarn", "linux": "npm install -g yarn", "macos": "brew install yarn"},
+      "install": {
+        "windows": "npm install -g yarn",
+        "linux": "npm install -g yarn",
+        "macos": "brew install yarn"
+      },
       "url": "https://yarnpkg.com/cli/npm/audit",
-      "modules": ["09-supply-chain-cicd.md"],
+      "modules": [
+        "09-supply-chain-cicd.md"
+      ],
       "notes": "Requires yarn.lock."
     },
     {
@@ -546,17 +768,30 @@
       "name": "pip-audit",
       "category": "sca",
       "description": "Python dependency advisory scanner.",
-      "platforms": ["windows", "linux", "macos"],
-      "languages": ["python"],
+      "platforms": [
+        "windows",
+        "linux",
+        "macos"
+      ],
+      "languages": [
+        "python"
+      ],
       "binary": "pip-audit",
       "auto": true,
       "network": true,
       "risk": "network",
       "output": "json",
       "command": "pip-audit -f json",
-      "install": {"windows": "pipx install pip-audit", "linux": "pipx install pip-audit", "macos": "pipx install pip-audit"},
+      "install": {
+        "windows": "pipx install pip-audit",
+        "linux": "pipx install pip-audit",
+        "macos": "pipx install pip-audit"
+      },
       "url": "https://github.com/pypa/pip-audit",
-      "modules": ["09-supply-chain-cicd.md", "languages/python.md"],
+      "modules": [
+        "09-supply-chain-cicd.md",
+        "languages/python.md"
+      ],
       "notes": "Best used against a resolved environment or requirements file."
     },
     {
@@ -564,17 +799,30 @@
       "name": "composer audit",
       "category": "sca",
       "description": "Composer advisory check for PHP dependencies.",
-      "platforms": ["windows", "linux", "macos"],
-      "languages": ["php"],
+      "platforms": [
+        "windows",
+        "linux",
+        "macos"
+      ],
+      "languages": [
+        "php"
+      ],
       "binary": "composer",
       "auto": true,
       "network": true,
       "risk": "network",
       "output": "json",
       "command": "composer audit --format=json",
-      "install": {"windows": "install Composer", "linux": "install Composer", "macos": "brew install composer"},
+      "install": {
+        "windows": "install Composer",
+        "linux": "install Composer",
+        "macos": "brew install composer"
+      },
       "url": "https://getcomposer.org/doc/03-cli.md#audit",
-      "modules": ["09-supply-chain-cicd.md", "languages/php.md"],
+      "modules": [
+        "09-supply-chain-cicd.md",
+        "languages/php.md"
+      ],
       "notes": "Requires composer.lock."
     },
     {
@@ -582,17 +830,30 @@
       "name": "govulncheck",
       "category": "sca",
       "description": "Go vulnerability check that follows call graphs.",
-      "platforms": ["windows", "linux", "macos"],
-      "languages": ["go"],
+      "platforms": [
+        "windows",
+        "linux",
+        "macos"
+      ],
+      "languages": [
+        "go"
+      ],
       "binary": "govulncheck",
       "auto": true,
       "network": true,
       "risk": "network",
       "output": "text",
       "command": "govulncheck ./...",
-      "install": {"windows": "go install golang.org/x/vuln/cmd/govulncheck@latest", "linux": "go install golang.org/x/vuln/cmd/govulncheck@latest", "macos": "brew install govulncheck"},
+      "install": {
+        "windows": "go install golang.org/x/vuln/cmd/govulncheck@latest",
+        "linux": "go install golang.org/x/vuln/cmd/govulncheck@latest",
+        "macos": "brew install govulncheck"
+      },
       "url": "https://pkg.go.dev/golang.org/x/vuln/cmd/govulncheck",
-      "modules": ["09-supply-chain-cicd.md", "languages/go.md"],
+      "modules": [
+        "09-supply-chain-cicd.md",
+        "languages/go.md"
+      ],
       "notes": "Reports reachable vulnerabilities, which is more useful than a raw dependency list."
     },
     {
@@ -600,17 +861,30 @@
       "name": "cargo-audit",
       "category": "sca",
       "description": "RustSec advisory scanner for Cargo projects.",
-      "platforms": ["windows", "linux", "macos"],
-      "languages": ["rust"],
+      "platforms": [
+        "windows",
+        "linux",
+        "macos"
+      ],
+      "languages": [
+        "rust"
+      ],
       "binary": "cargo-audit",
       "auto": true,
       "network": true,
       "risk": "network",
       "output": "json",
       "command": "cargo audit --json",
-      "install": {"windows": "cargo install cargo-audit", "linux": "cargo install cargo-audit", "macos": "brew install cargo-audit"},
+      "install": {
+        "windows": "cargo install cargo-audit",
+        "linux": "cargo install cargo-audit",
+        "macos": "brew install cargo-audit"
+      },
       "url": "https://github.com/rustsec/rustsec/tree/main/cargo-audit",
-      "modules": ["09-supply-chain-cicd.md", "languages/rust.md"],
+      "modules": [
+        "09-supply-chain-cicd.md",
+        "languages/rust.md"
+      ],
       "notes": "Requires Cargo.lock."
     },
     {
@@ -618,17 +892,30 @@
       "name": "bundler-audit",
       "category": "sca",
       "description": "Ruby advisory scanner for Bundler lockfiles.",
-      "platforms": ["windows", "linux", "macos"],
-      "languages": ["ruby-rails"],
+      "platforms": [
+        "windows",
+        "linux",
+        "macos"
+      ],
+      "languages": [
+        "ruby-rails"
+      ],
       "binary": "bundler-audit",
       "auto": true,
       "network": false,
       "risk": "read-only",
       "output": "text",
       "command": "bundler-audit check",
-      "install": {"windows": "gem install bundler-audit", "linux": "gem install bundler-audit", "macos": "brew install bundler-audit"},
+      "install": {
+        "windows": "gem install bundler-audit",
+        "linux": "gem install bundler-audit",
+        "macos": "brew install bundler-audit"
+      },
       "url": "https://github.com/rubysec/bundler-audit",
-      "modules": ["09-supply-chain-cicd.md", "languages/ruby-rails.md"],
+      "modules": [
+        "09-supply-chain-cicd.md",
+        "languages/ruby-rails.md"
+      ],
       "notes": "Uses a local advisory database; update it explicitly when needed."
     },
     {
@@ -636,17 +923,31 @@
       "name": "OWASP Dependency-Check",
       "category": "sca",
       "description": "Broad dependency scanner with CPE/CVE matching and many integrations.",
-      "platforms": ["windows", "linux", "macos"],
-      "languages": ["java-kotlin", "csharp-dotnet", "javascript-typescript"],
+      "platforms": [
+        "windows",
+        "linux",
+        "macos"
+      ],
+      "languages": [
+        "java-kotlin",
+        "csharp-dotnet",
+        "javascript-typescript"
+      ],
       "binary": "dependency-check",
       "auto": false,
       "network": true,
       "risk": "network",
       "output": "json",
       "command": "dependency-check --project app --scan . --format JSON",
-      "install": {"windows": "download the CLI release", "linux": "download the CLI release", "macos": "brew install dependency-check"},
+      "install": {
+        "windows": "download the CLI release",
+        "linux": "download the CLI release",
+        "macos": "brew install dependency-check"
+      },
       "url": "https://owasp.org/www-project-dependency-check/",
-      "modules": ["09-supply-chain-cicd.md"],
+      "modules": [
+        "09-supply-chain-cicd.md"
+      ],
       "notes": "First run downloads a large vulnerability database."
     },
     {
@@ -654,17 +955,30 @@
       "name": "dotnet package check",
       "category": "sca",
       "description": "Built-in .NET check for packages with known vulnerabilities.",
-      "platforms": ["windows", "linux", "macos"],
-      "languages": ["csharp-dotnet"],
+      "platforms": [
+        "windows",
+        "linux",
+        "macos"
+      ],
+      "languages": [
+        "csharp-dotnet"
+      ],
       "binary": "dotnet",
       "auto": false,
       "network": true,
       "risk": "network",
       "output": "text",
       "command": "dotnet list package --vulnerable --include-transitive",
-      "install": {"windows": "included with the .NET SDK", "linux": "included with the .NET SDK", "macos": "included with the .NET SDK"},
+      "install": {
+        "windows": "included with the .NET SDK",
+        "linux": "included with the .NET SDK",
+        "macos": "included with the .NET SDK"
+      },
       "url": "https://learn.microsoft.com/dotnet/core/tools/dotnet-list-package",
-      "modules": ["09-supply-chain-cicd.md", "languages/csharp-dotnet.md"],
+      "modules": [
+        "09-supply-chain-cicd.md",
+        "languages/csharp-dotnet.md"
+      ],
       "notes": "Run from the solution or project directory."
     },
     {
@@ -672,17 +986,30 @@
       "name": "Checkov",
       "category": "iac",
       "description": "Policy-as-code scanner for Terraform, Kubernetes, Docker and cloud templates.",
-      "platforms": ["windows", "linux", "macos"],
-      "languages": ["*"],
+      "platforms": [
+        "windows",
+        "linux",
+        "macos"
+      ],
+      "languages": [
+        "*"
+      ],
       "binary": "checkov",
       "auto": true,
       "network": true,
       "risk": "network",
       "output": "json",
       "command": "checkov -d . --quiet -o json",
-      "install": {"windows": "pipx install checkov", "linux": "pipx install checkov", "macos": "brew install checkov"},
+      "install": {
+        "windows": "pipx install checkov",
+        "linux": "pipx install checkov",
+        "macos": "brew install checkov"
+      },
       "url": "https://www.checkov.io/",
-      "modules": ["10-infra-server-cloud.md", "09-supply-chain-cicd.md"],
+      "modules": [
+        "10-infra-server-cloud.md",
+        "09-supply-chain-cicd.md"
+      ],
       "notes": "May download policies on first run."
     },
     {
@@ -690,17 +1017,29 @@
       "name": "KICS",
       "category": "iac",
       "description": "Keeping Infrastructure as Code Secure, with a large query library.",
-      "platforms": ["windows", "linux", "macos"],
-      "languages": ["*"],
+      "platforms": [
+        "windows",
+        "linux",
+        "macos"
+      ],
+      "languages": [
+        "*"
+      ],
       "binary": "kics",
       "auto": false,
       "network": false,
       "risk": "read-only",
       "output": "json",
       "command": "kics scan -p . -o report.json",
-      "install": {"windows": "download the release or use Docker", "linux": "download the release or use Docker", "macos": "brew install kics"},
+      "install": {
+        "windows": "download the release or use Docker",
+        "linux": "download the release or use Docker",
+        "macos": "brew install kics"
+      },
       "url": "https://www.kics.io/",
-      "modules": ["10-infra-server-cloud.md"],
+      "modules": [
+        "10-infra-server-cloud.md"
+      ],
       "notes": "Useful complement to Checkov."
     },
     {
@@ -708,17 +1047,29 @@
       "name": "tfsec",
       "category": "iac",
       "description": "Terraform-focused security scanner.",
-      "platforms": ["windows", "linux", "macos"],
-      "languages": ["*"],
+      "platforms": [
+        "windows",
+        "linux",
+        "macos"
+      ],
+      "languages": [
+        "*"
+      ],
       "binary": "tfsec",
       "auto": false,
       "network": false,
       "risk": "read-only",
       "output": "json",
       "command": "tfsec . --format json",
-      "install": {"windows": "download the release", "linux": "download the release", "macos": "brew install tfsec"},
+      "install": {
+        "windows": "download the release",
+        "linux": "download the release",
+        "macos": "brew install tfsec"
+      },
       "url": "https://github.com/aquasecurity/tfsec",
-      "modules": ["10-infra-server-cloud.md"],
+      "modules": [
+        "10-infra-server-cloud.md"
+      ],
       "notes": "Upstream development has moved toward Trivy; use either, not both blindly."
     },
     {
@@ -726,17 +1077,30 @@
       "name": "Hadolint",
       "category": "container",
       "description": "Dockerfile linter with security and reproducibility rules.",
-      "platforms": ["windows", "linux", "macos"],
-      "languages": ["*"],
+      "platforms": [
+        "windows",
+        "linux",
+        "macos"
+      ],
+      "languages": [
+        "*"
+      ],
       "binary": "hadolint",
       "auto": true,
       "network": false,
       "risk": "read-only",
       "output": "json",
       "command": "hadolint -f json Dockerfile",
-      "install": {"windows": "winget install hadolint.hadolint", "linux": "download the release", "macos": "brew install hadolint"},
+      "install": {
+        "windows": "winget install hadolint.hadolint",
+        "linux": "download the release",
+        "macos": "brew install hadolint"
+      },
       "url": "https://github.com/hadolint/hadolint",
-      "modules": ["10-infra-server-cloud.md", "09-supply-chain-cicd.md"],
+      "modules": [
+        "10-infra-server-cloud.md",
+        "09-supply-chain-cicd.md"
+      ],
       "notes": "Run on every Dockerfile in the repository."
     },
     {
@@ -744,17 +1108,29 @@
       "name": "kube-linter",
       "category": "container",
       "description": "Kubernetes manifest linter for security and reliability.",
-      "platforms": ["windows", "linux", "macos"],
-      "languages": ["*"],
+      "platforms": [
+        "windows",
+        "linux",
+        "macos"
+      ],
+      "languages": [
+        "*"
+      ],
       "binary": "kube-linter",
       "auto": false,
       "network": false,
       "risk": "read-only",
       "output": "json",
       "command": "kube-linter lint .",
-      "install": {"windows": "download the release", "linux": "download the release", "macos": "brew install kube-linter"},
+      "install": {
+        "windows": "download the release",
+        "linux": "download the release",
+        "macos": "brew install kube-linter"
+      },
       "url": "https://github.com/stackrox/kube-linter",
-      "modules": ["10-infra-server-cloud.md"],
+      "modules": [
+        "10-infra-server-cloud.md"
+      ],
       "notes": "Only relevant when Kubernetes manifests are present."
     },
     {
@@ -762,17 +1138,30 @@
       "name": "OWASP ZAP",
       "category": "dast",
       "description": "Authorised DAST proxy and baseline scanner for web applications.",
-      "platforms": ["windows", "linux", "macos"],
-      "languages": ["*"],
+      "platforms": [
+        "windows",
+        "linux",
+        "macos"
+      ],
+      "languages": [
+        "*"
+      ],
       "binary": "zap-baseline.py",
       "auto": false,
       "network": true,
       "risk": "active",
       "output": "json",
       "command": "zap-baseline.py -t https://authorized.example -J zap.json",
-      "install": {"windows": "install ZAP or use the Docker image", "linux": "install ZAP or use the Docker image", "macos": "brew install --cask zap"},
+      "install": {
+        "windows": "install ZAP or use the Docker image",
+        "linux": "install ZAP or use the Docker image",
+        "macos": "brew install --cask zap"
+      },
       "url": "https://www.zaproxy.org/",
-      "modules": ["12-dynamic-testing-wstg.md", "05-api-security.md"],
+      "modules": [
+        "12-dynamic-testing-wstg.md",
+        "05-api-security.md"
+      ],
       "notes": "Active testing: only against an authorised target and within the agreed window; respect rate limits."
     },
     {
@@ -780,17 +1169,29 @@
       "name": "Nuclei",
       "category": "dast",
       "description": "Template-driven vulnerability scanner for authorised targets.",
-      "platforms": ["windows", "linux", "macos"],
-      "languages": ["*"],
+      "platforms": [
+        "windows",
+        "linux",
+        "macos"
+      ],
+      "languages": [
+        "*"
+      ],
       "binary": "nuclei",
       "auto": false,
       "network": true,
       "risk": "active",
       "output": "json",
       "command": "nuclei -u https://authorized.example -severity medium,high,critical -rl 5 -jsonl",
-      "install": {"windows": "go install github.com/projectdiscovery/nuclei/v3/cmd/nuclei@latest", "linux": "go install github.com/projectdiscovery/nuclei/v3/cmd/nuclei@latest", "macos": "brew install nuclei"},
+      "install": {
+        "windows": "go install github.com/projectdiscovery/nuclei/v3/cmd/nuclei@latest",
+        "linux": "go install github.com/projectdiscovery/nuclei/v3/cmd/nuclei@latest",
+        "macos": "brew install nuclei"
+      },
       "url": "https://github.com/projectdiscovery/nuclei",
-      "modules": ["12-dynamic-testing-wstg.md"],
+      "modules": [
+        "12-dynamic-testing-wstg.md"
+      ],
       "notes": "Active testing: authorised targets only; keep rate limits low and stop at proof."
     },
     {
@@ -798,17 +1199,29 @@
       "name": "Nikto",
       "category": "dast",
       "description": "Classic web server misconfiguration and known-file scanner.",
-      "platforms": ["windows", "linux", "macos"],
-      "languages": ["*"],
+      "platforms": [
+        "windows",
+        "linux",
+        "macos"
+      ],
+      "languages": [
+        "*"
+      ],
       "binary": "nikto",
       "auto": false,
       "network": true,
       "risk": "active",
       "output": "json",
       "command": "nikto -h https://authorized.example -Format json -o nikto.json",
-      "install": {"windows": "install Perl and Nikto", "linux": "apt/dnf install nikto", "macos": "brew install nikto"},
+      "install": {
+        "windows": "install Perl and Nikto",
+        "linux": "apt/dnf install nikto",
+        "macos": "brew install nikto"
+      },
       "url": "https://github.com/sullo/nikto",
-      "modules": ["12-dynamic-testing-wstg.md"],
+      "modules": [
+        "12-dynamic-testing-wstg.md"
+      ],
       "notes": "Active and noisy; only with written authorisation."
     },
     {
@@ -816,17 +1229,29 @@
       "name": "ffuf",
       "category": "dast",
       "description": "Fast content and parameter discovery fuzzer.",
-      "platforms": ["windows", "linux", "macos"],
-      "languages": ["*"],
+      "platforms": [
+        "windows",
+        "linux",
+        "macos"
+      ],
+      "languages": [
+        "*"
+      ],
       "binary": "ffuf",
       "auto": false,
       "network": true,
       "risk": "active",
       "output": "json",
       "command": "ffuf -u https://authorized.example/FUZZ -w wordlist.txt -rate 5 -of json -o ffuf.json",
-      "install": {"windows": "go install github.com/ffuf/ffuf/v2@latest", "linux": "go install github.com/ffuf/ffuf/v2@latest", "macos": "brew install ffuf"},
+      "install": {
+        "windows": "go install github.com/ffuf/ffuf/v2@latest",
+        "linux": "go install github.com/ffuf/ffuf/v2@latest",
+        "macos": "brew install ffuf"
+      },
       "url": "https://github.com/ffuf/ffuf",
-      "modules": ["12-dynamic-testing-wstg.md"],
+      "modules": [
+        "12-dynamic-testing-wstg.md"
+      ],
       "notes": "Active; keep rate limits low and never run against production without permission."
     },
     {
@@ -834,17 +1259,30 @@
       "name": "Schemathesis",
       "category": "api",
       "description": "Property-based API testing from OpenAPI/GraphQL schemas.",
-      "platforms": ["windows", "linux", "macos"],
-      "languages": ["*"],
+      "platforms": [
+        "windows",
+        "linux",
+        "macos"
+      ],
+      "languages": [
+        "*"
+      ],
       "binary": "schemathesis",
       "auto": false,
       "network": true,
       "risk": "active",
       "output": "json",
       "command": "schemathesis run openapi.yaml --base-url https://authorized.example --checks all",
-      "install": {"windows": "pipx install schemathesis", "linux": "pipx install schemathesis", "macos": "pipx install schemathesis"},
+      "install": {
+        "windows": "pipx install schemathesis",
+        "linux": "pipx install schemathesis",
+        "macos": "pipx install schemathesis"
+      },
       "url": "https://schemathesis.readthedocs.io/",
-      "modules": ["05-api-security.md", "12-dynamic-testing-wstg.md"],
+      "modules": [
+        "05-api-security.md",
+        "12-dynamic-testing-wstg.md"
+      ],
       "notes": "Active; use a staging environment or an explicitly authorised target."
     },
     {
@@ -852,17 +1290,29 @@
       "name": "Promptfoo",
       "category": "llm",
       "description": "LLM application testing and red-teaming framework.",
-      "platforms": ["windows", "linux", "macos"],
-      "languages": ["*"],
+      "platforms": [
+        "windows",
+        "linux",
+        "macos"
+      ],
+      "languages": [
+        "*"
+      ],
       "binary": "promptfoo",
       "auto": false,
       "network": true,
       "risk": "network",
       "output": "json",
       "command": "promptfoo redteam run",
-      "install": {"windows": "npm install -g promptfoo", "linux": "npm install -g promptfoo", "macos": "brew install promptfoo"},
+      "install": {
+        "windows": "npm install -g promptfoo",
+        "linux": "npm install -g promptfoo",
+        "macos": "brew install promptfoo"
+      },
       "url": "https://www.promptfoo.dev/",
-      "modules": ["11-llm-ai-agents.md"],
+      "modules": [
+        "11-llm-ai-agents.md"
+      ],
       "notes": "Needs model/provider access; never send private prompts or data without consent."
     },
     {
@@ -870,17 +1320,29 @@
       "name": "garak",
       "category": "llm",
       "description": "LLM vulnerability scanner with prompt-injection, DAN and leak probes.",
-      "platforms": ["windows", "linux", "macos"],
-      "languages": ["*"],
+      "platforms": [
+        "windows",
+        "linux",
+        "macos"
+      ],
+      "languages": [
+        "*"
+      ],
       "binary": "garak",
       "auto": false,
       "network": true,
       "risk": "network",
       "output": "json",
       "command": "garak --model_type openai --model_name MODEL --probes promptinject,dan,leakreplay",
-      "install": {"windows": "pipx install garak", "linux": "pipx install garak", "macos": "pipx install garak"},
+      "install": {
+        "windows": "pipx install garak",
+        "linux": "pipx install garak",
+        "macos": "pipx install garak"
+      },
       "url": "https://github.com/NVIDIA/garak",
-      "modules": ["11-llm-ai-agents.md"],
+      "modules": [
+        "11-llm-ai-agents.md"
+      ],
       "notes": "Sends probe prompts to the configured model; confirm data-handling rules first."
     },
     {
@@ -888,17 +1350,29 @@
       "name": "PyRIT",
       "category": "llm",
       "description": "Microsoft's Python risk identification toolkit for generative AI.",
-      "platforms": ["windows", "linux", "macos"],
-      "languages": ["*"],
+      "platforms": [
+        "windows",
+        "linux",
+        "macos"
+      ],
+      "languages": [
+        "*"
+      ],
       "binary": "pyrit",
       "auto": false,
       "network": true,
       "risk": "network",
       "output": "json",
       "command": "python -m pyrit --help",
-      "install": {"windows": "pipx install pyrit", "linux": "pipx install pyrit", "macos": "pipx install pyrit"},
+      "install": {
+        "windows": "pipx install pyrit",
+        "linux": "pipx install pyrit",
+        "macos": "pipx install pyrit"
+      },
       "url": "https://github.com/Azure/PyRIT",
-      "modules": ["11-llm-ai-agents.md"],
+      "modules": [
+        "11-llm-ai-agents.md"
+      ],
       "notes": "Framework rather than a turnkey scanner; use only with an authorised model endpoint."
     },
     {
@@ -906,17 +1380,29 @@
       "name": "MobSF",
       "category": "mobile",
       "description": "Mobile Security Framework for static and dynamic APK/IPA analysis.",
-      "platforms": ["windows", "linux", "macos"],
-      "languages": ["*"],
+      "platforms": [
+        "windows",
+        "linux",
+        "macos"
+      ],
+      "languages": [
+        "*"
+      ],
       "binary": "mobsf",
       "auto": false,
       "network": false,
       "risk": "read-only",
       "output": "json",
       "command": "docker run -it --rm -p 8000:8000 opensecurity/mobile-security-framework-mobsf",
-      "install": {"windows": "use Docker", "linux": "use Docker", "macos": "use Docker"},
+      "install": {
+        "windows": "use Docker",
+        "linux": "use Docker",
+        "macos": "use Docker"
+      },
       "url": "https://github.com/MobSF/Mobile-Security-Framework-MobSF",
-      "modules": ["12-dynamic-testing-wstg.md"],
+      "modules": [
+        "12-dynamic-testing-wstg.md"
+      ],
       "notes": "Use only on apps you are authorised to analyse; dynamic analysis requires an isolated device."
     },
     {
@@ -924,17 +1410,29 @@
       "name": "jadx",
       "category": "mobile",
       "description": "Dex to Java decompiler for Android APK inspection.",
-      "platforms": ["windows", "linux", "macos"],
-      "languages": ["*"],
+      "platforms": [
+        "windows",
+        "linux",
+        "macos"
+      ],
+      "languages": [
+        "*"
+      ],
       "binary": "jadx",
       "auto": false,
       "network": false,
       "risk": "read-only",
       "output": "text",
       "command": "jadx -d out app.apk",
-      "install": {"windows": "download the release", "linux": "download the release", "macos": "brew install jadx"},
+      "install": {
+        "windows": "download the release",
+        "linux": "download the release",
+        "macos": "brew install jadx"
+      },
       "url": "https://github.com/skylot/jadx",
-      "modules": ["12-dynamic-testing-wstg.md"],
+      "modules": [
+        "12-dynamic-testing-wstg.md"
+      ],
       "notes": "Static inspection only; decompiled output is not proof of runtime behaviour."
     },
     {
@@ -942,17 +1440,29 @@
       "name": "Frida",
       "category": "mobile",
       "description": "Dynamic instrumentation toolkit for mobile and desktop apps.",
-      "platforms": ["windows", "linux", "macos"],
-      "languages": ["*"],
+      "platforms": [
+        "windows",
+        "linux",
+        "macos"
+      ],
+      "languages": [
+        "*"
+      ],
       "binary": "frida",
       "auto": false,
       "network": false,
       "risk": "active",
       "output": "text",
       "command": "frida -U -f com.example.app",
-      "install": {"windows": "pipx install frida-tools", "linux": "pipx install frida-tools", "macos": "pipx install frida-tools"},
+      "install": {
+        "windows": "pipx install frida-tools",
+        "linux": "pipx install frida-tools",
+        "macos": "pipx install frida-tools"
+      },
       "url": "https://frida.re/",
-      "modules": ["12-dynamic-testing-wstg.md"],
+      "modules": [
+        "12-dynamic-testing-wstg.md"
+      ],
       "notes": "Dynamic instrumentation; only on devices/apps you own or are authorised to test."
     },
     {
@@ -960,17 +1470,30 @@
       "name": "Nmap",
       "category": "network",
       "description": "Network discovery and service/version detection.",
-      "platforms": ["windows", "linux", "macos"],
-      "languages": ["*"],
+      "platforms": [
+        "windows",
+        "linux",
+        "macos"
+      ],
+      "languages": [
+        "*"
+      ],
       "binary": "nmap",
       "auto": false,
       "network": true,
       "risk": "active",
       "output": "xml",
       "command": "nmap -sV -Pn authorized.example",
-      "install": {"windows": "winget install Insecure.Nmap", "linux": "apt/dnf install nmap", "macos": "brew install nmap"},
+      "install": {
+        "windows": "winget install Insecure.Nmap",
+        "linux": "apt/dnf install nmap",
+        "macos": "brew install nmap"
+      },
       "url": "https://nmap.org/",
-      "modules": ["12-dynamic-testing-wstg.md", "10-infra-server-cloud.md"],
+      "modules": [
+        "12-dynamic-testing-wstg.md",
+        "10-infra-server-cloud.md"
+      ],
       "notes": "Active network scanning; only hosts in scope."
     },
     {
@@ -978,17 +1501,30 @@
       "name": "Wireshark / tshark",
       "category": "network",
       "description": "Packet capture and protocol analysis for debugging and traffic review.",
-      "platforms": ["windows", "linux", "macos"],
-      "languages": ["*"],
+      "platforms": [
+        "windows",
+        "linux",
+        "macos"
+      ],
+      "languages": [
+        "*"
+      ],
       "binary": "tshark",
       "auto": false,
       "network": false,
       "risk": "read-only",
       "output": "text",
       "command": "tshark -r capture.pcap -Y http",
-      "install": {"windows": "winget install WiresharkFoundation.Wireshark", "linux": "apt/dnf install wireshark", "macos": "brew install --cask wireshark"},
+      "install": {
+        "windows": "winget install WiresharkFoundation.Wireshark",
+        "linux": "apt/dnf install wireshark",
+        "macos": "brew install --cask wireshark"
+      },
       "url": "https://www.wireshark.org/",
-      "modules": ["12-dynamic-testing-wstg.md", "14-logging-resilience.md"],
+      "modules": [
+        "12-dynamic-testing-wstg.md",
+        "14-logging-resilience.md"
+      ],
       "notes": "Captures can contain credentials and personal data; handle and delete carefully."
     },
     {
@@ -996,17 +1532,29 @@
       "name": "testssl.sh",
       "category": "network",
       "description": "TLS/SSL configuration scanner.",
-      "platforms": ["linux", "macos"],
-      "languages": ["*"],
+      "platforms": [
+        "linux",
+        "macos"
+      ],
+      "languages": [
+        "*"
+      ],
       "binary": "testssl.sh",
       "auto": false,
       "network": true,
       "risk": "network",
       "output": "json",
       "command": "testssl.sh --jsonfile testssl.json https://authorized.example",
-      "install": {"windows": "use WSL", "linux": "download the release", "macos": "brew install testssl"},
+      "install": {
+        "windows": "use WSL",
+        "linux": "download the release",
+        "macos": "brew install testssl"
+      },
       "url": "https://testssl.sh/",
-      "modules": ["10-infra-server-cloud.md", "12-dynamic-testing-wstg.md"],
+      "modules": [
+        "10-infra-server-cloud.md",
+        "12-dynamic-testing-wstg.md"
+      ],
       "notes": "Connects to the target; only with permission. Windows users can run it under WSL."
     },
     {
@@ -1014,17 +1562,29 @@
       "name": "SSLyze",
       "category": "network",
       "description": "Fast Python TLS configuration scanner.",
-      "platforms": ["windows", "linux", "macos"],
-      "languages": ["*"],
+      "platforms": [
+        "windows",
+        "linux",
+        "macos"
+      ],
+      "languages": [
+        "*"
+      ],
       "binary": "sslyze",
       "auto": false,
       "network": true,
       "risk": "network",
       "output": "json",
       "command": "sslyze --regular --json_out sslyze.json authorized.example",
-      "install": {"windows": "pipx install sslyze", "linux": "pipx install sslyze", "macos": "pipx install sslyze"},
+      "install": {
+        "windows": "pipx install sslyze",
+        "linux": "pipx install sslyze",
+        "macos": "pipx install sslyze"
+      },
       "url": "https://github.com/nabla-c0d3/sslyze",
-      "modules": ["10-infra-server-cloud.md"],
+      "modules": [
+        "10-infra-server-cloud.md"
+      ],
       "notes": "Connects to the target; only with permission."
     },
     {
@@ -1032,17 +1592,29 @@
       "name": "OpenSSL s_client",
       "category": "network",
       "description": "Built-in TLS handshake and certificate inspection.",
-      "platforms": ["windows", "linux", "macos"],
-      "languages": ["*"],
+      "platforms": [
+        "windows",
+        "linux",
+        "macos"
+      ],
+      "languages": [
+        "*"
+      ],
       "binary": "openssl",
       "auto": false,
       "network": true,
       "risk": "network",
       "output": "text",
       "command": "openssl s_client -connect authorized.example:443 -servername authorized.example",
-      "install": {"windows": "install OpenSSL or use Git for Windows", "linux": "included with the OS", "macos": "included with the OS"},
+      "install": {
+        "windows": "install OpenSSL or use Git for Windows",
+        "linux": "included with the OS",
+        "macos": "included with the OS"
+      },
       "url": "https://www.openssl.org/",
-      "modules": ["10-infra-server-cloud.md"],
+      "modules": [
+        "10-infra-server-cloud.md"
+      ],
       "notes": "Connects to the target; use only on authorised hosts."
     },
     {
@@ -1050,17 +1622,29 @@
       "name": "Lynis",
       "category": "host",
       "description": "Host hardening audit for Linux, macOS and Unix-like systems.",
-      "platforms": ["linux", "macos"],
-      "languages": ["*"],
+      "platforms": [
+        "linux",
+        "macos"
+      ],
+      "languages": [
+        "*"
+      ],
       "binary": "lynis",
       "auto": false,
       "network": false,
       "risk": "read-only",
       "output": "text",
       "command": "lynis audit system",
-      "install": {"windows": "use WSL", "linux": "package or GitHub release", "macos": "brew install lynis"},
+      "install": {
+        "windows": "use WSL",
+        "linux": "package or GitHub release",
+        "macos": "brew install lynis"
+      },
       "url": "https://cisofy.com/lynis/",
-      "modules": ["10-infra-server-cloud.md", "14-logging-resilience.md"],
+      "modules": [
+        "10-infra-server-cloud.md",
+        "14-logging-resilience.md"
+      ],
       "notes": "Local host only; Windows users can run it under WSL."
     },
     {
@@ -1068,17 +1652,30 @@
       "name": "osquery",
       "category": "host",
       "description": "SQL-powered endpoint visibility for processes, sockets, users and packages.",
-      "platforms": ["windows", "linux", "macos"],
-      "languages": ["*"],
+      "platforms": [
+        "windows",
+        "linux",
+        "macos"
+      ],
+      "languages": [
+        "*"
+      ],
       "binary": "osqueryi",
       "auto": false,
       "network": false,
       "risk": "read-only",
       "output": "json",
       "command": "osqueryi --json \"select * from listening_ports;\"",
-      "install": {"windows": "winget install osquery.osquery", "linux": "package or GitHub release", "macos": "brew install --cask osquery"},
+      "install": {
+        "windows": "winget install osquery.osquery",
+        "linux": "package or GitHub release",
+        "macos": "brew install --cask osquery"
+      },
       "url": "https://osquery.io/",
-      "modules": ["10-infra-server-cloud.md", "14-logging-resilience.md"],
+      "modules": [
+        "10-infra-server-cloud.md",
+        "14-logging-resilience.md"
+      ],
       "notes": "Run locally with least privilege; query only what you need."
     },
     {
@@ -1086,17 +1683,29 @@
       "name": "ClamAV",
       "category": "host",
       "description": "Open-source antivirus scanner for uploaded or extracted files.",
-      "platforms": ["windows", "linux", "macos"],
-      "languages": ["*"],
+      "platforms": [
+        "windows",
+        "linux",
+        "macos"
+      ],
+      "languages": [
+        "*"
+      ],
       "binary": "clamscan",
       "auto": false,
       "network": true,
       "risk": "network",
       "output": "text",
       "command": "clamscan -r .",
-      "install": {"windows": "winget install Cisco.ClamAV", "linux": "apt/dnf install clamav", "macos": "brew install clamav"},
+      "install": {
+        "windows": "winget install Cisco.ClamAV",
+        "linux": "apt/dnf install clamav",
+        "macos": "brew install clamav"
+      },
       "url": "https://www.clamav.net/",
-      "modules": ["10-infra-server-cloud.md"],
+      "modules": [
+        "10-infra-server-cloud.md"
+      ],
       "notes": "Update signatures first; scans can be slow."
     },
     {
@@ -1104,17 +1713,27 @@
       "name": "Sysinternals Suite",
       "category": "host",
       "description": "Windows diagnostics and security tools (Sigcheck, Autoruns, Process Explorer and more).",
-      "platforms": ["windows"],
-      "languages": ["*"],
+      "platforms": [
+        "windows"
+      ],
+      "languages": [
+        "*"
+      ],
       "binary": "sigcheck",
       "auto": false,
       "network": false,
       "risk": "read-only",
       "output": "text",
       "command": "sigcheck -a -h app.exe",
-      "install": {"windows": "winget install Microsoft.Sysinternals", "linux": null, "macos": null},
+      "install": {
+        "windows": "winget install Microsoft.Sysinternals",
+        "linux": null,
+        "macos": null
+      },
       "url": "https://learn.microsoft.com/sysinternals/",
-      "modules": ["10-infra-server-cloud.md"],
+      "modules": [
+        "10-infra-server-cloud.md"
+      ],
       "notes": "Windows only; use signed binaries from Microsoft."
     },
     {
@@ -1122,17 +1741,27 @@
       "name": "Process Monitor",
       "category": "debug",
       "description": "Windows process, file, registry and network activity tracing.",
-      "platforms": ["windows"],
-      "languages": ["*"],
+      "platforms": [
+        "windows"
+      ],
+      "languages": [
+        "*"
+      ],
       "binary": "procmon",
       "auto": false,
       "network": false,
       "risk": "read-only",
       "output": "text",
       "command": "procmon /AcceptEula /Quiet /Minimized",
-      "install": {"windows": "winget install Microsoft.Sysinternals", "linux": null, "macos": null},
+      "install": {
+        "windows": "winget install Microsoft.Sysinternals",
+        "linux": null,
+        "macos": null
+      },
       "url": "https://learn.microsoft.com/sysinternals/downloads/procmon",
-      "modules": ["14-logging-resilience.md"],
+      "modules": [
+        "14-logging-resilience.md"
+      ],
       "notes": "Captures sensitive data; stop and delete traces after debugging."
     },
     {
@@ -1140,17 +1769,27 @@
       "name": "WinDbg",
       "category": "debug",
       "description": "Windows kernel and user-mode debugger.",
-      "platforms": ["windows"],
-      "languages": ["*"],
+      "platforms": [
+        "windows"
+      ],
+      "languages": [
+        "*"
+      ],
       "binary": "windbg",
       "auto": false,
       "network": false,
       "risk": "read-only",
       "output": "text",
       "command": "windbg -g -G app.exe",
-      "install": {"windows": "winget install Microsoft.WinDbg", "linux": null, "macos": null},
+      "install": {
+        "windows": "winget install Microsoft.WinDbg",
+        "linux": null,
+        "macos": null
+      },
       "url": "https://learn.microsoft.com/windows-hardware/drivers/debugger/",
-      "modules": ["languages/c-cpp.md"],
+      "modules": [
+        "languages/c-cpp.md"
+      ],
       "notes": "Debugging only; crash dumps may contain secrets and personal data."
     },
     {
@@ -1158,17 +1797,30 @@
       "name": "GDB",
       "category": "debug",
       "description": "GNU debugger for native binaries.",
-      "platforms": ["linux", "macos"],
-      "languages": ["c-cpp", "rust"],
+      "platforms": [
+        "linux",
+        "macos"
+      ],
+      "languages": [
+        "c-cpp",
+        "rust"
+      ],
       "binary": "gdb",
       "auto": false,
       "network": false,
       "risk": "read-only",
       "output": "text",
       "command": "gdb ./binary",
-      "install": {"windows": "use WSL or MinGW", "linux": "apt/dnf install gdb", "macos": "brew install gdb"},
+      "install": {
+        "windows": "use WSL or MinGW",
+        "linux": "apt/dnf install gdb",
+        "macos": "brew install gdb"
+      },
       "url": "https://www.sourceware.org/gdb/",
-      "modules": ["languages/c-cpp.md", "languages/rust.md"],
+      "modules": [
+        "languages/c-cpp.md",
+        "languages/rust.md"
+      ],
       "notes": "Windows users can use WSL or LLDB; use only on binaries you are authorised to inspect."
     },
     {
@@ -1176,17 +1828,31 @@
       "name": "LLDB",
       "category": "debug",
       "description": "LLVM debugger for native and Swift/Objective-C binaries.",
-      "platforms": ["windows", "linux", "macos"],
-      "languages": ["c-cpp", "rust"],
+      "platforms": [
+        "windows",
+        "linux",
+        "macos"
+      ],
+      "languages": [
+        "c-cpp",
+        "rust"
+      ],
       "binary": "lldb",
       "auto": false,
       "network": false,
       "risk": "read-only",
       "output": "text",
       "command": "lldb ./binary",
-      "install": {"windows": "install LLVM", "linux": "apt/dnf install lldb", "macos": "included with Xcode command line tools"},
+      "install": {
+        "windows": "install LLVM",
+        "linux": "apt/dnf install lldb",
+        "macos": "included with Xcode command line tools"
+      },
       "url": "https://lldb.llvm.org/",
-      "modules": ["languages/c-cpp.md", "languages/rust.md"],
+      "modules": [
+        "languages/c-cpp.md",
+        "languages/rust.md"
+      ],
       "notes": "Use only on binaries you are authorised to inspect."
     },
     {
@@ -1194,17 +1860,29 @@
       "name": "Ghidra",
       "category": "debug",
       "description": "NSA reverse-engineering suite for binary analysis.",
-      "platforms": ["windows", "linux", "macos"],
-      "languages": ["c-cpp"],
+      "platforms": [
+        "windows",
+        "linux",
+        "macos"
+      ],
+      "languages": [
+        "c-cpp"
+      ],
       "binary": "ghidraRun",
       "auto": false,
       "network": false,
       "risk": "read-only",
       "output": "text",
       "command": "ghidraRun",
-      "install": {"windows": "download the release", "linux": "download the release", "macos": "brew install --cask ghidra"},
+      "install": {
+        "windows": "download the release",
+        "linux": "download the release",
+        "macos": "brew install --cask ghidra"
+      },
       "url": "https://ghidra-sre.org/",
-      "modules": ["languages/c-cpp.md"],
+      "modules": [
+        "languages/c-cpp.md"
+      ],
       "notes": "Binary inspection only; do not reverse-engineer software you lack rights to analyse."
     },
     {
@@ -1212,17 +1890,30 @@
       "name": "radare2 / rizin",
       "category": "debug",
       "description": "Command-line reverse-engineering framework.",
-      "platforms": ["windows", "linux", "macos"],
-      "languages": ["c-cpp", "rust"],
+      "platforms": [
+        "windows",
+        "linux",
+        "macos"
+      ],
+      "languages": [
+        "c-cpp",
+        "rust"
+      ],
       "binary": "r2",
       "auto": false,
       "network": false,
       "risk": "read-only",
       "output": "text",
       "command": "r2 -A ./binary",
-      "install": {"windows": "download the release or use WSL", "linux": "apt/dnf install radare2", "macos": "brew install radare2"},
+      "install": {
+        "windows": "download the release or use WSL",
+        "linux": "apt/dnf install radare2",
+        "macos": "brew install radare2"
+      },
       "url": "https://rada.re/n/",
-      "modules": ["languages/c-cpp.md"],
+      "modules": [
+        "languages/c-cpp.md"
+      ],
       "notes": "Binary inspection only; confirm rights before analysis."
     },
     {
@@ -1230,17 +1921,29 @@
       "name": "Prowler",
       "category": "cloud",
       "description": "Multi-cloud security assessment for AWS, Azure and GCP.",
-      "platforms": ["windows", "linux", "macos"],
-      "languages": ["*"],
+      "platforms": [
+        "windows",
+        "linux",
+        "macos"
+      ],
+      "languages": [
+        "*"
+      ],
       "binary": "prowler",
       "auto": false,
       "network": true,
       "risk": "network",
       "output": "json",
       "command": "prowler aws",
-      "install": {"windows": "pipx install prowler", "linux": "pipx install prowler", "macos": "pipx install prowler"},
+      "install": {
+        "windows": "pipx install prowler",
+        "linux": "pipx install prowler",
+        "macos": "pipx install prowler"
+      },
       "url": "https://github.com/prowler-cloud/prowler",
-      "modules": ["10-infra-server-cloud.md"],
+      "modules": [
+        "10-infra-server-cloud.md"
+      ],
       "notes": "Uses cloud credentials; read-only permissions are recommended. Only on accounts you own."
     },
     {
@@ -1248,17 +1951,29 @@
       "name": "ScoutSuite",
       "category": "cloud",
       "description": "Multi-cloud security auditing tool.",
-      "platforms": ["windows", "linux", "macos"],
-      "languages": ["*"],
+      "platforms": [
+        "windows",
+        "linux",
+        "macos"
+      ],
+      "languages": [
+        "*"
+      ],
       "binary": "scout",
       "auto": false,
       "network": true,
       "risk": "network",
       "output": "html",
       "command": "scout aws",
-      "install": {"windows": "pipx install scoutsuite", "linux": "pipx install scoutsuite", "macos": "pipx install scoutsuite"},
+      "install": {
+        "windows": "pipx install scoutsuite",
+        "linux": "pipx install scoutsuite",
+        "macos": "pipx install scoutsuite"
+      },
       "url": "https://github.com/nccgroup/ScoutSuite",
-      "modules": ["10-infra-server-cloud.md"],
+      "modules": [
+        "10-infra-server-cloud.md"
+      ],
       "notes": "Uses cloud credentials and collects configuration data; only on accounts you own."
     },
     {
@@ -1266,17 +1981,29 @@
       "name": "cosign",
       "category": "supply-chain",
       "description": "Container and artifact signature verification.",
-      "platforms": ["windows", "linux", "macos"],
-      "languages": ["*"],
+      "platforms": [
+        "windows",
+        "linux",
+        "macos"
+      ],
+      "languages": [
+        "*"
+      ],
       "binary": "cosign",
       "auto": false,
       "network": true,
       "risk": "network",
       "output": "json",
       "command": "cosign verify ghcr.io/org/image:tag",
-      "install": {"windows": "winget install sigstore.cosign", "linux": "download the release", "macos": "brew install cosign"},
+      "install": {
+        "windows": "winget install sigstore.cosign",
+        "linux": "download the release",
+        "macos": "brew install cosign"
+      },
       "url": "https://docs.sigstore.dev/",
-      "modules": ["09-supply-chain-cicd.md"],
+      "modules": [
+        "09-supply-chain-cicd.md"
+      ],
       "notes": "Verification is read-only but contacts the registry and transparency log."
     },
     {
@@ -1284,17 +2011,29 @@
       "name": "OpenSSF Scorecard",
       "category": "supply-chain",
       "description": "Automated checks for open-source project security practices.",
-      "platforms": ["windows", "linux", "macos"],
-      "languages": ["*"],
+      "platforms": [
+        "windows",
+        "linux",
+        "macos"
+      ],
+      "languages": [
+        "*"
+      ],
       "binary": "scorecard",
       "auto": false,
       "network": true,
       "risk": "network",
       "output": "json",
       "command": "scorecard --repo=github.com/org/repo --format json",
-      "install": {"windows": "download the release", "linux": "download the release", "macos": "brew install scorecard"},
+      "install": {
+        "windows": "download the release",
+        "linux": "download the release",
+        "macos": "brew install scorecard"
+      },
       "url": "https://github.com/ossf/scorecard",
-      "modules": ["09-supply-chain-cicd.md"],
+      "modules": [
+        "09-supply-chain-cicd.md"
+      ],
       "notes": "Queries GitHub; useful for dependency and upstream risk review."
     },
     {
@@ -1302,17 +2041,29 @@
       "name": "zizmor",
       "category": "sast",
       "description": "Security analysis for GitHub Actions workflows.",
-      "platforms": ["windows", "linux", "macos"],
-      "languages": ["*"],
+      "platforms": [
+        "windows",
+        "linux",
+        "macos"
+      ],
+      "languages": [
+        "*"
+      ],
       "binary": "zizmor",
       "auto": true,
       "network": false,
       "risk": "read-only",
       "output": "json",
       "command": "zizmor --format json .github/workflows",
-      "install": {"windows": "cargo install zizmor", "linux": "cargo install zizmor", "macos": "brew install zizmor"},
+      "install": {
+        "windows": "cargo install zizmor",
+        "linux": "cargo install zizmor",
+        "macos": "brew install zizmor"
+      },
       "url": "https://github.com/woodruffw/zizmor",
-      "modules": ["09-supply-chain-cicd.md"],
+      "modules": [
+        "09-supply-chain-cicd.md"
+      ],
       "notes": "Only runs when .github/workflows exists."
     },
     {
@@ -1320,18 +2071,630 @@
       "name": "actionlint",
       "category": "sast",
       "description": "Static checker for GitHub Actions workflow syntax and expressions.",
-      "platforms": ["windows", "linux", "macos"],
-      "languages": ["*"],
+      "platforms": [
+        "windows",
+        "linux",
+        "macos"
+      ],
+      "languages": [
+        "*"
+      ],
       "binary": "actionlint",
       "auto": true,
       "network": false,
       "risk": "read-only",
       "output": "text",
       "command": "actionlint",
-      "install": {"windows": "winget install rhysd.actionlint", "linux": "download the release", "macos": "brew install actionlint"},
+      "install": {
+        "windows": "winget install rhysd.actionlint",
+        "linux": "download the release",
+        "macos": "brew install actionlint"
+      },
       "url": "https://github.com/rhysd/actionlint",
-      "modules": ["09-supply-chain-cicd.md"],
+      "modules": [
+        "09-supply-chain-cicd.md"
+      ],
       "notes": "Only runs when .github/workflows exists."
+    },
+    {
+      "id": "sqlfluff",
+      "name": "SQLFluff",
+      "category": "database",
+      "description": "SQL linter/formatter with dialect-aware parsing for PostgreSQL, MySQL, SQLite, T-SQL and others.",
+      "platforms": [
+        "windows",
+        "linux",
+        "macos"
+      ],
+      "languages": [
+        "*"
+      ],
+      "binary": "sqlfluff",
+      "auto": true,
+      "network": false,
+      "risk": "read-only",
+      "output": "json",
+      "command": "sqlfluff lint . --format json",
+      "install": {
+        "windows": "pipx install sqlfluff",
+        "linux": "pipx install sqlfluff",
+        "macos": "brew install sqlfluff"
+      },
+      "url": "https://sqlfluff.com/",
+      "modules": [
+        "16-databases.md"
+      ],
+      "notes": "Lints SQL files; findings still need REFUTE. Use the dialect that matches the engine."
+    },
+    {
+      "id": "squawk",
+      "name": "Squawk",
+      "category": "database",
+      "description": "PostgreSQL migration linter focused on locking and data-loss hazards.",
+      "platforms": [
+        "windows",
+        "linux",
+        "macos"
+      ],
+      "languages": [
+        "*"
+      ],
+      "binary": "squawk",
+      "auto": false,
+      "network": false,
+      "risk": "read-only",
+      "output": "text",
+      "command": "squawk migrations/*.sql",
+      "install": {
+        "windows": "cargo install squawk",
+        "linux": "cargo install squawk",
+        "macos": "brew install squawk"
+      },
+      "url": "https://squawkhq.com/",
+      "modules": [
+        "databases/postgresql.md",
+        "16-databases.md"
+      ],
+      "notes": "Best for PostgreSQL migrations; review lock/data-loss warnings manually."
+    },
+    {
+      "id": "atlas",
+      "name": "Atlas",
+      "category": "database",
+      "description": "Declarative schema management, migration linting and drift detection.",
+      "platforms": [
+        "windows",
+        "linux",
+        "macos"
+      ],
+      "languages": [
+        "*"
+      ],
+      "binary": "atlas",
+      "auto": false,
+      "network": true,
+      "risk": "network",
+      "output": "json",
+      "command": "atlas schema lint --url \"file://schema.sql\"",
+      "install": {
+        "windows": "download the release",
+        "linux": "download the release or brew install ariga/tap/atlas",
+        "macos": "brew install ariga/tap/atlas"
+      },
+      "url": "https://atlasgo.io/",
+      "modules": [
+        "16-databases.md"
+      ],
+      "notes": "Some commands connect to a database; use an authorised staging target."
+    },
+    {
+      "id": "prisma",
+      "name": "Prisma CLI",
+      "category": "database",
+      "description": "Validate/format Prisma schemas and inspect migrations.",
+      "platforms": [
+        "windows",
+        "linux",
+        "macos"
+      ],
+      "languages": [
+        "javascript-typescript"
+      ],
+      "binary": "prisma",
+      "auto": false,
+      "network": true,
+      "risk": "network",
+      "output": "text",
+      "command": "npx prisma validate",
+      "install": {
+        "windows": "npm install -D prisma",
+        "linux": "npm install -D prisma",
+        "macos": "npm install -D prisma"
+      },
+      "url": "https://www.prisma.io/",
+      "modules": [
+        "16-databases.md"
+      ],
+      "notes": "Project-local tool; never run migrate against production during an audit."
+    },
+    {
+      "id": "alembic",
+      "name": "Alembic",
+      "category": "database",
+      "description": "SQLAlchemy migration tool with history/current checks.",
+      "platforms": [
+        "windows",
+        "linux",
+        "macos"
+      ],
+      "languages": [
+        "python"
+      ],
+      "binary": "alembic",
+      "auto": false,
+      "network": false,
+      "risk": "read-only",
+      "output": "text",
+      "command": "alembic history --verbose",
+      "install": {
+        "windows": "pipx install alembic",
+        "linux": "pipx install alembic",
+        "macos": "pipx install alembic"
+      },
+      "url": "https://alembic.sqlalchemy.org/",
+      "modules": [
+        "16-databases.md"
+      ],
+      "notes": "Use history/current offline; upgrade/downgrade needs a database and authorisation."
+    },
+    {
+      "id": "flyway",
+      "name": "Flyway",
+      "category": "database",
+      "description": "Versioned database migrations and validation.",
+      "platforms": [
+        "windows",
+        "linux",
+        "macos"
+      ],
+      "languages": [
+        "*"
+      ],
+      "binary": "flyway",
+      "auto": false,
+      "network": false,
+      "risk": "read-only",
+      "output": "text",
+      "command": "flyway info",
+      "install": {
+        "windows": "download the CLI release",
+        "linux": "download the CLI release",
+        "macos": "brew install flyway"
+      },
+      "url": "https://flywaydb.org/",
+      "modules": [
+        "16-databases.md"
+      ],
+      "notes": "Info/validate first; migrate/clean are destructive and need explicit approval."
+    },
+    {
+      "id": "liquibase",
+      "name": "Liquibase",
+      "category": "database",
+      "description": "Changelog-based migrations, validation and rollback planning.",
+      "platforms": [
+        "windows",
+        "linux",
+        "macos"
+      ],
+      "languages": [
+        "*"
+      ],
+      "binary": "liquibase",
+      "auto": false,
+      "network": false,
+      "risk": "read-only",
+      "output": "text",
+      "command": "liquibase validate",
+      "install": {
+        "windows": "download the release",
+        "linux": "download the release",
+        "macos": "brew install liquibase"
+      },
+      "url": "https://www.liquibase.org/",
+      "modules": [
+        "16-databases.md"
+      ],
+      "notes": "Validate/status only; update/rollback require a database and approval."
+    },
+    {
+      "id": "psql",
+      "name": "psql",
+      "category": "database",
+      "description": "PostgreSQL interactive client for read-only schema/query inspection.",
+      "platforms": [
+        "windows",
+        "linux",
+        "macos"
+      ],
+      "languages": [
+        "*"
+      ],
+      "binary": "psql",
+      "auto": false,
+      "network": true,
+      "risk": "network",
+      "output": "text",
+      "command": "psql \"postgresql://readonly@host/db\" -c \"\\d+\"",
+      "install": {
+        "windows": "install PostgreSQL client",
+        "linux": "apt/dnf install postgresql-client",
+        "macos": "brew install libpq"
+      },
+      "url": "https://www.postgresql.org/docs/current/app-psql.html",
+      "modules": [
+        "databases/postgresql.md"
+      ],
+      "notes": "Use a read-only role and authorised environment; never run DDL/DML."
+    },
+    {
+      "id": "mysql",
+      "name": "mysql",
+      "category": "database",
+      "description": "MySQL/MariaDB client for read-only schema/query inspection.",
+      "platforms": [
+        "windows",
+        "linux",
+        "macos"
+      ],
+      "languages": [
+        "*"
+      ],
+      "binary": "mysql",
+      "auto": false,
+      "network": true,
+      "risk": "network",
+      "output": "text",
+      "command": "mysql --ssl-mode=VERIFY_IDENTITY -u readonly -p -e \"SHOW DATABASES\"",
+      "install": {
+        "windows": "install MySQL client",
+        "linux": "apt/dnf install mysql-client",
+        "macos": "brew install mysql-client"
+      },
+      "url": "https://dev.mysql.com/doc/refman/8.0/en/mysql.html",
+      "modules": [
+        "databases/mysql-mariadb.md"
+      ],
+      "notes": "Read-only role only; no LOAD DATA or writes."
+    },
+    {
+      "id": "sqlite3",
+      "name": "sqlite3",
+      "category": "database",
+      "description": "SQLite shell for offline schema/integrity/query-plan inspection.",
+      "platforms": [
+        "windows",
+        "linux",
+        "macos"
+      ],
+      "languages": [
+        "*"
+      ],
+      "binary": "sqlite3",
+      "auto": false,
+      "network": false,
+      "risk": "read-only",
+      "output": "text",
+      "command": "sqlite3 app.db \".schema\"",
+      "install": {
+        "windows": "winget install SQLite.SQLite",
+        "linux": "apt/dnf install sqlite3",
+        "macos": "brew install sqlite"
+      },
+      "url": "https://sqlite.org/cli.html",
+      "modules": [
+        "databases/sqlite.md"
+      ],
+      "notes": "Inspect a copy or read-only file; do not modify production data."
+    },
+    {
+      "id": "sqlcmd",
+      "name": "sqlcmd",
+      "category": "database",
+      "description": "SQL Server command-line client for read-only inspection.",
+      "platforms": [
+        "windows",
+        "linux",
+        "macos"
+      ],
+      "languages": [
+        "*"
+      ],
+      "binary": "sqlcmd",
+      "auto": false,
+      "network": true,
+      "risk": "network",
+      "output": "text",
+      "command": "sqlcmd -S host -U readonly -Q \"SELECT name FROM sys.databases\"",
+      "install": {
+        "windows": "install mssql-tools",
+        "linux": "install mssql-tools18",
+        "macos": "brew install sqlcmd"
+      },
+      "url": "https://learn.microsoft.com/sql/tools/sqlcmd/",
+      "modules": [
+        "databases/sqlserver.md"
+      ],
+      "notes": "Read-only login; no xp_cmdshell/DDL."
+    },
+    {
+      "id": "mongosh",
+      "name": "mongosh",
+      "category": "database",
+      "description": "MongoDB shell for read-only schema/index/user inspection.",
+      "platforms": [
+        "windows",
+        "linux",
+        "macos"
+      ],
+      "languages": [
+        "*"
+      ],
+      "binary": "mongosh",
+      "auto": false,
+      "network": true,
+      "risk": "network",
+      "output": "text",
+      "command": "mongosh \"mongodb://readonly@host/db\" --eval \"db.getCollectionNames()\"",
+      "install": {
+        "windows": "winget install MongoDB.Shell",
+        "linux": "download the shell",
+        "macos": "brew install mongosh"
+      },
+      "url": "https://www.mongodb.com/docs/mongodb-shell/",
+      "modules": [
+        "databases/mongodb.md"
+      ],
+      "notes": "Read-only user; never run drop/delete or $where probes."
+    },
+    {
+      "id": "redis-cli",
+      "name": "redis-cli",
+      "category": "cache",
+      "description": "Redis/Valkey client for read-only INFO/CONFIG/ACL inspection.",
+      "platforms": [
+        "windows",
+        "linux",
+        "macos"
+      ],
+      "languages": [
+        "*"
+      ],
+      "binary": "redis-cli",
+      "auto": false,
+      "network": true,
+      "risk": "network",
+      "output": "text",
+      "command": "redis-cli -h host INFO server",
+      "install": {
+        "windows": "use WSL or the official Redis CLI build",
+        "linux": "apt/dnf install redis-tools",
+        "macos": "brew install redis"
+      },
+      "url": "https://redis.io/docs/connect/cli/",
+      "modules": [
+        "databases/redis-valkey.md"
+      ],
+      "notes": "No FLUSHALL/KEYS */CONFIG SET; use a read-only ACL user."
+    },
+    {
+      "id": "cqlsh",
+      "name": "cqlsh",
+      "category": "database",
+      "description": "Cassandra/Scylla CQL shell for read-only schema/role inspection.",
+      "platforms": [
+        "windows",
+        "linux",
+        "macos"
+      ],
+      "languages": [
+        "*"
+      ],
+      "binary": "cqlsh",
+      "auto": false,
+      "network": true,
+      "risk": "network",
+      "output": "text",
+      "command": "cqlsh -e \"DESCRIBE KEYSPACES;\"",
+      "install": {
+        "windows": "install Python cassandra-driver",
+        "linux": "package or pipx install cassandra-driver",
+        "macos": "brew install cassandra"
+      },
+      "url": "https://cassandra.apache.org/doc/latest/cassandra/tools/cqlsh.html",
+      "modules": [
+        "databases/cassandra-scylla.md"
+      ],
+      "notes": "Read-only role; no DDL/DML."
+    },
+    {
+      "id": "clickhouse-client",
+      "name": "clickhouse-client",
+      "category": "database",
+      "description": "ClickHouse client for read-only schema/query/setting inspection.",
+      "platforms": [
+        "windows",
+        "linux",
+        "macos"
+      ],
+      "languages": [
+        "*"
+      ],
+      "binary": "clickhouse-client",
+      "auto": false,
+      "network": true,
+      "risk": "network",
+      "output": "text",
+      "command": "clickhouse-client --query \"SHOW TABLES\"",
+      "install": {
+        "windows": "use WSL or the binary",
+        "linux": "package or release",
+        "macos": "brew install clickhouse"
+      },
+      "url": "https://clickhouse.com/docs/en/interfaces/cli",
+      "modules": [
+        "databases/clickhouse.md"
+      ],
+      "notes": "Read-only user; no SYSTEM/OPTIMIZE/mutations."
+    },
+    {
+      "id": "pg_dump",
+      "name": "pg_dump",
+      "category": "database",
+      "description": "PostgreSQL logical backup and schema extraction.",
+      "platforms": [
+        "windows",
+        "linux",
+        "macos"
+      ],
+      "languages": [
+        "*"
+      ],
+      "binary": "pg_dump",
+      "auto": false,
+      "network": true,
+      "risk": "network",
+      "output": "text",
+      "command": "pg_dump --schema-only --no-owner -f schema.sql \"$DATABASE_URL\"",
+      "install": {
+        "windows": "install PostgreSQL client",
+        "linux": "apt/dnf install postgresql-client",
+        "macos": "brew install libpq"
+      },
+      "url": "https://www.postgresql.org/docs/current/app-pgdump.html",
+      "modules": [
+        "databases/postgresql.md"
+      ],
+      "notes": "Schema-only extraction is safe; never copy production data without approval and encryption."
+    },
+    {
+      "id": "pt-query-digest",
+      "name": "pt-query-digest",
+      "category": "database",
+      "description": "Percona slow-log/query analysis.",
+      "platforms": [
+        "linux",
+        "macos"
+      ],
+      "languages": [
+        "*"
+      ],
+      "binary": "pt-query-digest",
+      "auto": false,
+      "network": false,
+      "risk": "read-only",
+      "output": "text",
+      "command": "pt-query-digest slow.log",
+      "install": {
+        "windows": "use WSL",
+        "linux": "install percona-toolkit",
+        "macos": "brew install percona-toolkit"
+      },
+      "url": "https://docs.percona.com/percona-toolkit/pt-query-digest.html",
+      "modules": [
+        "databases/mysql-mariadb.md"
+      ],
+      "notes": "Analyse a copy of the log; logs may contain sensitive query data."
+    },
+    {
+      "id": "pgbadger",
+      "name": "pgBadger",
+      "category": "database",
+      "description": "PostgreSQL log analyzer for slow queries, errors and locks.",
+      "platforms": [
+        "linux",
+        "macos"
+      ],
+      "languages": [
+        "*"
+      ],
+      "binary": "pgbadger",
+      "auto": false,
+      "network": false,
+      "risk": "read-only",
+      "output": "html",
+      "command": "pgbadger -o report.html postgresql.log",
+      "install": {
+        "windows": "use WSL",
+        "linux": "package or release",
+        "macos": "brew install pgbadger"
+      },
+      "url": "https://github.com/darold/pgbadger",
+      "modules": [
+        "databases/postgresql.md"
+      ],
+      "notes": "Analyse a copy; logs can contain sensitive data."
+    },
+    {
+      "id": "sqlmap",
+      "name": "sqlmap",
+      "category": "database",
+      "description": "Authorised SQL injection verification tool.",
+      "platforms": [
+        "windows",
+        "linux",
+        "macos"
+      ],
+      "languages": [
+        "*"
+      ],
+      "binary": "sqlmap",
+      "auto": false,
+      "network": true,
+      "risk": "active",
+      "output": "text",
+      "command": "sqlmap -u \"https://authorized.example/item?id=1\" --batch --level=1 --risk=1",
+      "install": {
+        "windows": "pipx install sqlmap",
+        "linux": "pipx install sqlmap",
+        "macos": "pipx install sqlmap"
+      },
+      "url": "https://sqlmap.org/",
+      "modules": [
+        "07-injection-and-input.md",
+        "12-dynamic-testing-wstg.md"
+      ],
+      "notes": "Active exploitation tool: only with written authorisation, a named target/window, low risk/level, and stop at proof."
+    },
+    {
+      "id": "tbls",
+      "name": "tbls",
+      "category": "database",
+      "description": "Schema documentation and linting from live or file-based databases.",
+      "platforms": [
+        "windows",
+        "linux",
+        "macos"
+      ],
+      "languages": [
+        "*"
+      ],
+      "binary": "tbls",
+      "auto": false,
+      "network": true,
+      "risk": "network",
+      "output": "markdown",
+      "command": "tbls doc \"postgresql://readonly@host/db\" out/",
+      "install": {
+        "windows": "download the release",
+        "linux": "download the release",
+        "macos": "brew install tbls"
+      },
+      "url": "https://github.com/k1LoW/tbls",
+      "modules": [
+        "16-databases.md"
+      ],
+      "notes": "Read-only connection; generated docs can expose schema names/PII columns, handle accordingly."
     }
   ]
 }

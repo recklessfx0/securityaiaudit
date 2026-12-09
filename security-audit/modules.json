@@ -1195,6 +1195,86 @@
           }
         ]
       }
+    },
+    {
+      "id": "databases",
+      "why": "database schemas, migrations, ORM models, query/config/caching code detected",
+      "load": [
+        "16-databases.md"
+      ],
+      "match": {
+        "any": [
+          {
+            "files_any": [
+              "*.sql",
+              "schema.prisma",
+              "schema.rb",
+              "alembic.ini",
+              "knexfile.js",
+              "knexfile.ts",
+              "ormconfig.json",
+              "ormconfig.js"
+            ]
+          },
+          {
+            "dirs_any": [
+              "migrations",
+              "migration",
+              "db/migrate",
+              "alembic",
+              "drizzle",
+              "prisma",
+              "database/migrations"
+            ]
+          },
+          {
+            "contains": [
+              {
+                "file": "composer.json",
+                "patterns": [
+                  "doctrine",
+                  "eloquent",
+                  "illuminate/database"
+                ]
+              }
+            ]
+          },
+          {
+            "contains": [
+              {
+                "file": "package.json",
+                "patterns": [
+                  "prisma",
+                  "drizzle-orm",
+                  "typeorm",
+                  "sequelize",
+                  "knex",
+                  "mongoose",
+                  "pg",
+                  "mysql2",
+                  "redis"
+                ]
+              }
+            ]
+          },
+          {
+            "contains": [
+              {
+                "file": "requirements.txt",
+                "patterns": [
+                  "sqlalchemy",
+                  "alembic",
+                  "django",
+                  "psycopg",
+                  "asyncpg",
+                  "pymongo",
+                  "redis"
+                ]
+              }
+            ]
+          }
+        ]
+      }
     }
   ],
   "notes": [
@@ -1206,6 +1286,695 @@
     {
       "path": "12-dynamic-testing-wstg.md",
       "why": "load only when the user names an authorised live URL/environment and a testing window"
+    }
+  ],
+  "databases": [
+    {
+      "id": "postgresql",
+      "path": "databases/postgresql.md",
+      "label": "PostgreSQL",
+      "match": {
+        "any": [
+          {
+            "files_any": [
+              "postgresql.conf",
+              "pg_hba.conf"
+            ]
+          },
+          {
+            "contains": [
+              {
+                "file": "composer.json",
+                "patterns": [
+                  "pgsql",
+                  "postgres"
+                ]
+              }
+            ]
+          },
+          {
+            "contains": [
+              {
+                "file": "package.json",
+                "patterns": [
+                  "\"pg\"",
+                  "postgres",
+                  "pg-promise"
+                ]
+              }
+            ]
+          },
+          {
+            "contains": [
+              {
+                "file": "requirements.txt",
+                "patterns": [
+                  "psycopg",
+                  "asyncpg",
+                  "postgres"
+                ]
+              }
+            ]
+          },
+          {
+            "contains": [
+              {
+                "file": "pyproject.toml",
+                "patterns": [
+                  "psycopg",
+                  "asyncpg",
+                  "postgres"
+                ]
+              }
+            ]
+          },
+          {
+            "contains": [
+              {
+                "file": ".env",
+                "patterns": [
+                  "postgres"
+                ]
+              }
+            ]
+          },
+          {
+            "contains": [
+              {
+                "file": "docker-compose.yml",
+                "patterns": [
+                  "postgres"
+                ]
+              }
+            ]
+          },
+          {
+            "contains": [
+              {
+                "file": "docker-compose.yaml",
+                "patterns": [
+                  "postgres"
+                ]
+              }
+            ]
+          },
+          {
+            "contains": [
+              {
+                "file": "schema.prisma",
+                "patterns": [
+                  "provider\\s*=\\s*\"postgresql\""
+                ]
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "mysql-mariadb",
+      "path": "databases/mysql-mariadb.md",
+      "label": "MySQL / MariaDB",
+      "match": {
+        "any": [
+          {
+            "files_any": [
+              "my.cnf",
+              "mysqld.cnf",
+              "mariadb.cnf"
+            ]
+          },
+          {
+            "contains": [
+              {
+                "file": "composer.json",
+                "patterns": [
+                  "mysql",
+                  "mariadb"
+                ]
+              }
+            ]
+          },
+          {
+            "contains": [
+              {
+                "file": "package.json",
+                "patterns": [
+                  "\"mysql\"",
+                  "mysql2",
+                  "mariadb"
+                ]
+              }
+            ]
+          },
+          {
+            "contains": [
+              {
+                "file": "requirements.txt",
+                "patterns": [
+                  "mysqlclient",
+                  "pymysql",
+                  "mariadb"
+                ]
+              }
+            ]
+          },
+          {
+            "contains": [
+              {
+                "file": "pyproject.toml",
+                "patterns": [
+                  "mysqlclient",
+                  "pymysql",
+                  "mariadb"
+                ]
+              }
+            ]
+          },
+          {
+            "contains": [
+              {
+                "file": ".env",
+                "patterns": [
+                  "mysql",
+                  "mariadb"
+                ]
+              }
+            ]
+          },
+          {
+            "contains": [
+              {
+                "file": "docker-compose.yml",
+                "patterns": [
+                  "mysql",
+                  "mariadb"
+                ]
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "sqlite",
+      "path": "databases/sqlite.md",
+      "label": "SQLite",
+      "match": {
+        "any": [
+          {
+            "files_any": [
+              "*.sqlite",
+              "*.sqlite3",
+              "*.db"
+            ]
+          },
+          {
+            "contains": [
+              {
+                "file": "composer.json",
+                "patterns": [
+                  "sqlite"
+                ]
+              }
+            ]
+          },
+          {
+            "contains": [
+              {
+                "file": "package.json",
+                "patterns": [
+                  "sqlite3",
+                  "better-sqlite3"
+                ]
+              }
+            ]
+          },
+          {
+            "contains": [
+              {
+                "file": "requirements.txt",
+                "patterns": [
+                  "sqlite"
+                ]
+              }
+            ]
+          },
+          {
+            "contains": [
+              {
+                "file": ".env",
+                "patterns": [
+                  "sqlite"
+                ]
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "sqlserver",
+      "path": "databases/sqlserver.md",
+      "label": "SQL Server",
+      "match": {
+        "any": [
+          {
+            "files_any": [
+              "*.bacpac",
+              "*.dacpac"
+            ]
+          },
+          {
+            "contains": [
+              {
+                "file": "appsettings.json",
+                "patterns": [
+                  "sqlserver",
+                  "mssql",
+                  "SqlClient"
+                ]
+              }
+            ]
+          },
+          {
+            "contains": [
+              {
+                "file": "package.json",
+                "patterns": [
+                  "mssql",
+                  "tedious"
+                ]
+              }
+            ]
+          },
+          {
+            "contains": [
+              {
+                "file": "requirements.txt",
+                "patterns": [
+                  "pyodbc",
+                  "pymssql"
+                ]
+              }
+            ]
+          },
+          {
+            "contains": [
+              {
+                "file": "pyproject.toml",
+                "patterns": [
+                  "pyodbc",
+                  "pymssql"
+                ]
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "oracle",
+      "path": "databases/oracle.md",
+      "label": "Oracle",
+      "match": {
+        "any": [
+          {
+            "files_any": [
+              "tnsnames.ora",
+              "sqlnet.ora",
+              "ojdbc*.jar"
+            ]
+          },
+          {
+            "contains": [
+              {
+                "file": "requirements.txt",
+                "patterns": [
+                  "cx_Oracle",
+                  "oracledb"
+                ]
+              }
+            ]
+          },
+          {
+            "contains": [
+              {
+                "file": "package.json",
+                "patterns": [
+                  "oracledb"
+                ]
+              }
+            ]
+          },
+          {
+            "contains": [
+              {
+                "file": "pom.xml",
+                "patterns": [
+                  "ojdbc"
+                ]
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "mongodb",
+      "path": "databases/mongodb.md",
+      "label": "MongoDB",
+      "match": {
+        "any": [
+          {
+            "files_any": [
+              "mongod.conf"
+            ]
+          },
+          {
+            "contains": [
+              {
+                "file": "package.json",
+                "patterns": [
+                  "mongodb",
+                  "mongoose"
+                ]
+              }
+            ]
+          },
+          {
+            "contains": [
+              {
+                "file": "requirements.txt",
+                "patterns": [
+                  "pymongo",
+                  "motor"
+                ]
+              }
+            ]
+          },
+          {
+            "contains": [
+              {
+                "file": "pyproject.toml",
+                "patterns": [
+                  "pymongo",
+                  "motor"
+                ]
+              }
+            ]
+          },
+          {
+            "contains": [
+              {
+                "file": ".env",
+                "patterns": [
+                  "mongodb"
+                ]
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "redis-valkey",
+      "path": "databases/redis-valkey.md",
+      "label": "Redis / Valkey / Memcached",
+      "match": {
+        "any": [
+          {
+            "files_any": [
+              "redis.conf",
+              "sentinel.conf",
+              "valkey.conf",
+              "memcached.conf"
+            ]
+          },
+          {
+            "contains": [
+              {
+                "file": "package.json",
+                "patterns": [
+                  "ioredis",
+                  "\"redis\"",
+                  "memcached"
+                ]
+              }
+            ]
+          },
+          {
+            "contains": [
+              {
+                "file": "requirements.txt",
+                "patterns": [
+                  "redis",
+                  "pymemcache"
+                ]
+              }
+            ]
+          },
+          {
+            "contains": [
+              {
+                "file": "pyproject.toml",
+                "patterns": [
+                  "redis",
+                  "pymemcache"
+                ]
+              }
+            ]
+          },
+          {
+            "contains": [
+              {
+                "file": ".env",
+                "patterns": [
+                  "redis",
+                  "valkey"
+                ]
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "elasticsearch-opensearch",
+      "path": "databases/elasticsearch-opensearch.md",
+      "label": "Elasticsearch / OpenSearch",
+      "match": {
+        "any": [
+          {
+            "files_any": [
+              "elasticsearch.yml",
+              "opensearch.yml"
+            ]
+          },
+          {
+            "contains": [
+              {
+                "file": "package.json",
+                "patterns": [
+                  "elasticsearch",
+                  "opensearch",
+                  "@elastic/elasticsearch"
+                ]
+              }
+            ]
+          },
+          {
+            "contains": [
+              {
+                "file": "requirements.txt",
+                "patterns": [
+                  "elasticsearch",
+                  "opensearch"
+                ]
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "cassandra-scylla",
+      "path": "databases/cassandra-scylla.md",
+      "label": "Cassandra / Scylla",
+      "match": {
+        "any": [
+          {
+            "files_any": [
+              "cassandra.yaml",
+              "scylla.yaml"
+            ]
+          },
+          {
+            "contains": [
+              {
+                "file": "requirements.txt",
+                "patterns": [
+                  "cassandra-driver",
+                  "scylla"
+                ]
+              }
+            ]
+          },
+          {
+            "contains": [
+              {
+                "file": "pom.xml",
+                "patterns": [
+                  "cassandra-driver",
+                  "scylla"
+                ]
+              }
+            ]
+          },
+          {
+            "contains": [
+              {
+                "file": "package.json",
+                "patterns": [
+                  "cassandra-driver"
+                ]
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "dynamodb",
+      "path": "databases/dynamodb.md",
+      "label": "DynamoDB",
+      "match": {
+        "any": [
+          {
+            "contains": [
+              {
+                "file": "package.json",
+                "patterns": [
+                  "@aws-sdk/client-dynamodb",
+                  "dynamodb"
+                ]
+              }
+            ]
+          },
+          {
+            "contains": [
+              {
+                "file": "requirements.txt",
+                "patterns": [
+                  "boto3"
+                ]
+              }
+            ]
+          },
+          {
+            "contains": [
+              {
+                "file": "*.tf",
+                "patterns": [
+                  "aws_dynamodb_table"
+                ]
+              }
+            ]
+          },
+          {
+            "contains": [
+              {
+                "file": "serverless.yml",
+                "patterns": [
+                  "dynamodb"
+                ]
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "clickhouse",
+      "path": "databases/clickhouse.md",
+      "label": "ClickHouse",
+      "match": {
+        "any": [
+          {
+            "files_any": [
+              "clickhouse-server.xml",
+              "clickhouse-client.xml"
+            ]
+          },
+          {
+            "contains": [
+              {
+                "file": "package.json",
+                "patterns": [
+                  "clickhouse"
+                ]
+              }
+            ]
+          },
+          {
+            "contains": [
+              {
+                "file": "requirements.txt",
+                "patterns": [
+                  "clickhouse"
+                ]
+              }
+            ]
+          },
+          {
+            "contains": [
+              {
+                "file": "docker-compose.yml",
+                "patterns": [
+                  "clickhouse"
+                ]
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "neo4j",
+      "path": "databases/neo4j.md",
+      "label": "Neo4j",
+      "match": {
+        "any": [
+          {
+            "files_any": [
+              "neo4j.conf",
+              "*.cypher"
+            ]
+          },
+          {
+            "contains": [
+              {
+                "file": "requirements.txt",
+                "patterns": [
+                  "neo4j",
+                  "py2neo"
+                ]
+              }
+            ]
+          },
+          {
+            "contains": [
+              {
+                "file": "package.json",
+                "patterns": [
+                  "neo4j-driver",
+                  "neo4j"
+                ]
+              }
+            ]
+          }
+        ]
+      }
     }
   ]
 }

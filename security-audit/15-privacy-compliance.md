@@ -14,3 +14,8 @@ Card data never touches your server unless PCI-scoped: use hosted fields/redirec
 ## Product/regulatory flags to surface (do not decide legality — flag for the owner)
 Age verification and regional sale restrictions for regulated goods · medical/health claims on content (herbal/health advice) · e-commerce consumer-law notices · NIS2 / EU CRA applicability · accessibility (EAA) · cookie law (ePrivacy).
 Report these as "Compliance observations" separate from vulnerabilities.
+
+## Database privacy
+PII/payment/health columns, retention/deletion jobs, backups, replicas, analytics copies, dev/test anonymisation,
+field-level encryption/tokenisation, and who can query the data. `audit.py db` flags sensitive columns and
+design risks as candidates; see `16-databases.md` and the engine module for the full review.

@@ -27,3 +27,7 @@
 5. Time-of-check/time-of-use & races: balance/credit/stock/coupon updates must be atomic (`UPDATE … SET x = x - ? WHERE x >= ?`, `SELECT … FOR UPDATE`, unique constraints, idempotency keys).
 6. Privilege changes: role changes require admin + audit log; no self-promotion via profile update.
 7. Admin panel: separate auth, IP/VPN restriction option, MFA, CSRF, strict CSP, output encoding (stored XSS in admin = takeover).
+
+**Database enforcement**: tenant isolation must be enforced in every query, or by RLS/row policies, not only
+in one controller. Review DB roles/grants, `SECURITY DEFINER` functions, views with owner rights, and cache keys
+that can cross tenants. See `16-databases.md` and `databases/<engine>.md`.

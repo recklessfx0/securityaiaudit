@@ -101,6 +101,7 @@ TEXT_EXTS = {
     "conf", "config", "env", "md", "txt", "gradle", "properties", "lock", "tf",
     "tfvars", "dockerfile", "graphql", "proto", "lua", "pl", "pm", "swift", "dart",
     "ex", "exs", "erl", "hrl", "scala", "clj", "fs", "vb", "asm", "s", "v", "sv",
+    "prisma", "cypher", "hcl", "cql",
 }
 
 MANIFEST_NAMES = [
@@ -616,6 +617,19 @@ def detect_inventory(target: Path, mode: str = "standard") -> dict:
     for fw in frameworks:
         add(fw["path"], "detected framework: " + fw["label"], fw["confidence"])
 
+    databases = []
+    for rule in index.get("databases", []):
+        if not eval_condition(rule.get("match", {}), tree):
+            continue
+        evidence = collect_evidence(rule.get("match", {}), tree)[:4]
+        databases.append({
+            "id": rule["id"], "path": rule["path"], "label": rule.get("label", rule["id"]),
+            "confidence": rule.get("confidence", "high"), "evidence": evidence,
+        })
+        add(rule["path"], "detected database: " + rule.get("label", rule["id"]), rule.get("confidence", "high"))
+    if databases:
+        add("16-databases.md", "database audit: design, structure, loading, caching, security, operations")
+
     rule_hits = []
     for rule in index.get("rules", []):
         probe_hit = probes.get(rule["id"])
@@ -645,6 +659,7 @@ def detect_inventory(target: Path, mode: str = "standard") -> dict:
         },
         "languages": languages,
         "frameworks": frameworks,
+        "databases": databases,
         "rules": rule_hits,
         "modules": modules,
         "conditional": index.get("conditional", []),
@@ -654,6 +669,7 @@ def detect_inventory(target: Path, mode: str = "standard") -> dict:
         "risky_files": [f for f in tree.files if any(glob_match(f, p) for p in RISKY_FILE_PATTERNS)],
         "root_files": [f for f in tree.files if "/" not in f][:30],
         "data_stores": detect_data_stores(tree),
+        "caching": detect_caching(tree),
         "trust_boundaries": detect_trust_boundaries(tree),
         "unknowns": detect_unknowns(tree, languages, frameworks),
         "components": [{"path": d, "files": sum(1 for f in tree.files if f.startswith(d + "/")),
@@ -978,6 +994,8 @@ def render_inventory_md(inv: dict) -> str:
         lines.append("| language | %s | %s | %s |" % (x["label"], x["confidence"], ", ".join("`%s`" % e for e in x["evidence"][:3])))
     for x in inv.get("frameworks", []):
         lines.append("| framework | %s | %s | %s |" % (x["label"], x["confidence"], ", ".join("`%s`" % e for e in x["evidence"][:3])))
+    for x in inv.get("databases", []):
+        lines.append("| database | %s | %s | %s |" % (x["label"], x["confidence"], ", ".join("`%s`" % e for e in x["evidence"][:3])))
     if not inv.get("languages"):
         lines.append("| language | not detected | low | inspect manifests manually |")
     lines.append("")
@@ -1013,6 +1031,7 @@ def render_inventory_md(inv: dict) -> str:
     lines.append("## Data stores / trust boundaries")
     lines.append("")
     lines.append("- Data stores: " + (", ".join(inv.get("data_stores") or []) or "none detected"))
+    lines.append("- Caching: " + (", ".join(inv.get("caching") or []) or "none detected"))
     lines.append("- Trust boundaries / integrations: " + (", ".join(inv.get("trust_boundaries") or []) or "none detected"))
     lines.append("")
     unknowns = inv.get("unknowns") or {}
@@ -1099,6 +1118,9 @@ def render_coverage_md(inv: dict) -> str:
         if "/" in f:
             continue
         rows.append((f, str(route_counts.get(f, "-")), risk_rank(f), "not reviewed", "root-level file"))
+    for db in inv.get("databases", []) or []:
+        rows.append(("database: " + db.get("label", db.get("id", "?")), "-", "critical",
+                     "not reviewed", "schema, migrations, queries, config, caching, security"))
     for c in inv.get("components", []):
         if c["files"] < 2:
             continue
@@ -1211,7 +1233,8 @@ def cmd_modules(args) -> int:
     inv = detect_inventory(target, args.mode)
     if args.json:
         print(json.dumps({"target": inv["target"], "languages": inv["languages"],
-                          "frameworks": inv["frameworks"], "modules": inv["modules"],
+                          "frameworks": inv["frameworks"], "databases": inv.get("databases", []),
+                          "modules": inv["modules"],
                           "unknowns": inv.get("unknowns", {}),
                           "conditional": inv.get("conditional", [])},
                          indent=2, ensure_ascii=False))
@@ -1219,6 +1242,8 @@ def cmd_modules(args) -> int:
     print("Target: %s" % target)
     print("Languages: " + (", ".join(x["label"] for x in inv["languages"]) or "none detected"))
     print("Frameworks: " + (", ".join(x["label"] for x in inv["frameworks"]) or "none detected"))
+    print("Databases: " + (", ".join(x["label"] for x in inv.get("databases", [])) or "none detected"))
+    print("Caching: " + (", ".join(inv.get("caching") or []) or "none detected"))
     unknowns = inv.get("unknowns") or {}
     if unknowns:
         parts = []
@@ -1482,6 +1507,8 @@ def tool_specs(target: Path, pack: Path, raw: Path, offline: bool):
 
     if which("bandit") and "py" in exts:
         add("bandit", ["bandit", "-r", ".", "-ll", "-f", "json", "-x", ",".join(self_exclusions(target))], "bandit.json")
+    if which("sqlfluff") and "sql" in exts:
+        add("sqlfluff", ["sqlfluff", "lint", ".", "--format", "json"], "sqlfluff.json", note="SQL lint; dialect defaults to ansi unless configured")
     php_bin = which("php")
     for candidate in [target / "vendor" / "bin" / "psalm", target / "vendor" / "bin" / "phpstan"]:
         if not candidate.is_file():
@@ -1669,6 +1696,321 @@ CONFIG_HINTS = [
     ("session-cookie", re.compile(r"session\.cookie_(?:httponly|secure|samesite)|SESSION_COOKIE_(?:HTTPONLY|SECURE|SAMESITE)|cookie\s*:\s*\{")),
     ("permissions-open", re.compile(r"chmod\s+777|0o777|mode\s*=\s*0?777|allow_url_include\s*=\s*(?:1|On)")),
 ]
+
+DB_SCHEMA_PATTERNS = [
+    "*.sql", "*.sql.j2", "schema.prisma", "schema.rb", "alembic.ini", "knexfile.js",
+    "knexfile.ts", "ormconfig.json", "ormconfig.js", "data-source.ts", "drizzle.config.*",
+    "models.py", "models/*.py", "*.entity.ts", "*.model.ts", "*.hbm.xml", "*.edmx",
+    "*.dacpac", "*.bacpac", "migrations/*", "db/migrate/*", "database/migrations/*",
+    "alembic/*", "drizzle/*", "prisma/*",
+]
+
+DB_CONFIG_NAMES = [
+    "postgresql.conf", "pg_hba.conf", "my.cnf", "mysqld.cnf", "redis.conf", "sentinel.conf",
+    "valkey.conf", "mongod.conf", "elasticsearch.yml", "opensearch.yml", "cassandra.yaml",
+    "scylla.yaml", "neo4j.conf", "clickhouse-server.xml", "docker-compose.yml",
+    "docker-compose.yaml", ".env", "application.properties", "appsettings.json", "serverless.yml",
+    "*.tf", "*.tfvars",
+]
+
+DB_LINE_CHECKS = [
+    ("DB-DDL-DESTRUCTIVE", "migration-safety", "High",
+     re.compile(r"\b(DROP\s+TABLE|DROP\s+COLUMN|TRUNCATE\s+TABLE|TRUNCATE\s+\w+)\b", re.I),
+     "Destructive DDL in a migration/schema",
+     "Requires backup, data-loss review and a staged rollout.", "16-databases.md"),
+    ("DB-GRANT-ALL", "security", "High",
+     re.compile(r"GRANT\s+ALL|WITH\s+GRANT\s+OPTION|\bSUPERUSER\b|\bxp_cmdshell\b|\bLOAD_FILE\b|\bINTO\s+OUTFILE\b|skip-grant-tables", re.I),
+     "Broad database privilege or dangerous feature",
+     "Violates least privilege or enables file/command access; verify the role and engine.", "16-databases.md"),
+    ("DB-TLS-OFF", "security", "High",
+     re.compile(r"sslmode\s*=\s*disable|ssl\s*[:=]\s*(?:false|0)|rejectUnauthorized\s*:\s*false|TrustServerCertificate\s*=\s*True|tlsAllowInvalidCertificates\s*[:=]\s*true|verification_mode\s*:\s*none|require_secure_transport\s*=\s*OFF", re.I),
+     "Database TLS/verification disabled",
+     "Credentials and data can be intercepted; verify whether this is local-only or exposed.", "16-databases.md"),
+    ("DB-PUBLIC-BIND", "security", "High",
+     re.compile(r"bind-address\s*=\s*0\.0\.0\.0|bindIp\s*:\s*0\.0\.0\.0|bind\s+0\.0\.0\.0|listen_addresses\s*=\s*['\"]\*['\"]|protected-mode\s+no", re.I),
+     "Database listener bound to all interfaces",
+     "Public exposure of a database service is a common compromise path; confirm the network boundary.", "16-databases.md"),
+    ("DB-SELECT-STAR", "loading", "Medium",
+     re.compile(r"\bSELECT\s+\*", re.I),
+     "SELECT * in a query",
+     "Reads unnecessary columns/blobs and can break on schema change; select only needed columns.", "16-databases.md"),
+    ("DB-UNBOUNDED-READ", "loading", "Medium",
+     re.compile(r"\bfindAll\s*\(|\.all\s*\(\s*\)|\bSELECT\s+.*\bFROM\b", re.I),
+     "Possible unbounded read",
+     "User-facing reads need pagination/hard limits; verify the surrounding call chain.", "16-databases.md"),
+    ("DB-LEADING-WILDCARD", "performance", "Medium",
+     re.compile(r"LIKE\s+['\"]%", re.I),
+     "Leading-wildcard LIKE",
+     "Typically prevents index use; verify dataset size and whether a trigram/full-text index exists.", "16-databases.md"),
+    ("DB-RAW-CONCAT", "injection", "High",
+     re.compile(r"(?:\bquery|\bexecute)\s*\(\s*[\"'][^\"']*\$|\bWHERE\b[^;\n]*\$\{|\bORDER\s+BY\b[^;\n]*\$\{|\bLIMIT\b[^;\n]*\$\{", re.I),
+     "Possible SQL string interpolation",
+     "Raw SQL with interpolation is a SQL injection candidate; confirm parameterisation/allowlisting.", "07-injection-and-input.md"),
+    ("DB-CACHE-KEYS", "caching", "Medium",
+     re.compile(r"\bKEYS\s+\*|\bSCAN\s+0\b", re.I),
+     "Cache keyspace scan",
+     "KEYS/SCAN on a hot production keyspace can block or spike latency; use bounded scans/sets.", "databases/redis-valkey.md"),
+    ("DB-CACHE-DESTRUCTIVE", "caching", "High",
+     re.compile(r"\bFLUSHALL\b|\bFLUSHDB\b|\bCONFIG\s+SET\b|\bMONITOR\b", re.I),
+     "Dangerous cache command in application code",
+     "Flush/config/monitor operations should not be reachable from an app request path.", "databases/redis-valkey.md"),
+    ("DB-CACHE-NO-TTL", "caching", "Medium",
+     re.compile(r"\b(?:redis|valkey|cache|memcached)\.(?:set|add|replace)\s*\(", re.I),
+     "Cache write without visible TTL",
+     "Cached data can become permanently stale or leak across users; verify ex/px/expiry on the same call.", "16-databases.md"),
+    ("DB-MONGO-INJECTION", "injection", "High",
+     re.compile(r"\$where|\$function|\bfind\s*\(\s*req\.body|\bfindOne\s*\(\s*req\.body", re.I),
+     "MongoDB query injection/scripting candidate",
+     "Do not pass client objects directly as filters; allowlist fields/operators and block $where.", "databases/mongodb.md"),
+    ("DB-ORM-UNBOUNDED", "loading", "Medium",
+     re.compile(r"\.findAll\s*\(|\.find\(\s*\)|\.all\s*\(\s*\)|\.objects\.all\s*\(\s*\)", re.I),
+     "ORM read without a limit",
+     "Confirm pagination and projection; serializers can trigger N+1 queries.", "16-databases.md"),
+    ("DB-PII-COLUMN", "privacy", "Medium",
+     re.compile(r"\b(?:password|passwd|secret|token|api_key|ssn|social_security|card_number|pan|cvv|iban|email|phone|address|dob|birth)\b", re.I),
+     "PII/secret-looking column",
+     "Check encryption/tokenisation, retention, masking in logs and access control.", "15-privacy-compliance.md"),
+    ("DB-FLOAT-MONEY", "design", "Medium",
+     re.compile(r"\b(?:price|amount|balance|total|cost|fee)\w*\b[^,;\n]{0,40}\b(?:float|real|double)\b", re.I),
+     "Floating-point money column",
+     "Use decimal/numeric or integer minor units; floating point is not exact for money.", "16-databases.md"),
+    ("DB-DATE-STRING", "design", "Low",
+     re.compile(r"\b(?:date|time|created|updated|expires)\w*\b[^,;\n]{0,30}\b(?:varchar|char|text)\b", re.I),
+     "Date/time stored as text",
+     "Use native date/time types with a timezone policy; text breaks comparisons and indexes.", "16-databases.md"),
+    ("DB-SECURITY-DEFINER", "security", "Medium",
+     re.compile(r"SECURITY\s+DEFINER", re.I),
+     "SECURITY DEFINER function",
+     "Verify a fixed search_path and that the owner is least-privileged; otherwise privilege escalation.", "databases/postgresql.md"),
+]
+
+DB_FILE_CHECKS = [
+    ("DB-PG-TRUST", "security", "High", "pg_hba.conf", re.compile(r"^\s*(?:local|host)\s+.*\btrust\b", re.I | re.M),
+     "pg_hba.conf trusts a connection", "Any matching client can authenticate without a password.", "databases/postgresql.md"),
+    ("DB-REDIS-NOAUTH", "security", "High", "redis.conf", None,
+     "Redis config appears to lack authentication", "No requirepass/ACL and a reachable bind address can mean anonymous access.", "databases/redis-valkey.md"),
+    ("DB-MONGO-NOAUTH", "security", "High", "mongod.conf", None,
+     "MongoDB config may lack authorization", "security.authorization must be enabled on any reachable deployment.", "databases/mongodb.md"),
+    ("DB-ES-SECURITY-OFF", "security", "High", "elasticsearch.yml", re.compile(r"xpack\.security\.enabled\s*:\s*false", re.I),
+     "Elasticsearch security disabled", "Anonymous access to indices and cluster APIs.", "databases/elasticsearch-opensearch.md"),
+    ("DB-CASSANDRA-AUTH", "security", "High", "cassandra.yaml", re.compile(r"authenticator\s*:\s*AllowAllAuthenticator|authorizer\s*:\s*AllowAllAuthorizer", re.I),
+     "Cassandra authentication/authorization disabled", "Any reachable client can read/write data.", "databases/cassandra-scylla.md"),
+    ("DB-NEO4J-NOAUTH", "security", "High", "neo4j.conf", re.compile(r"auth_enabled\s*=\s*false", re.I),
+     "Neo4j authentication disabled", "Anonymous graph access.", "databases/neo4j.md"),
+]
+
+
+def detect_caching(tree: Tree) -> list:
+    checks = [
+        ("Redis", ["package.json"], ["ioredis", "\"redis\""]),
+        ("Valkey", ["package.json", "requirements.txt"], ["valkey"]),
+        ("Memcached", ["package.json", "requirements.txt", "composer.json"], ["memcached", "pymemcache"]),
+        ("HTTP/CDN cache", ["package.json", "composer.json", "nginx.conf"], ["cloudflare", "fastly", "varnish", "cache-control"]),
+    ]
+    hits = []
+    for label, manifests, needles in checks:
+        for manifest in manifests:
+            if tree.has_file(manifest) and tree.contains(manifest, [re.escape(n) for n in needles]):
+                hits.append(label)
+                break
+    for name, label in (("redis.conf", "Redis"), ("sentinel.conf", "Redis"), ("valkey.conf", "Valkey"), ("memcached.conf", "Memcached")):
+        if tree.has_file(name):
+            hits.append(label)
+    return list(OrderedDict.fromkeys(hits))
+
+
+def detect_database_engines(tree: Tree, index: dict) -> list:
+    engines = []
+    for rule in index.get("databases", []):
+        if eval_condition(rule.get("match", {}), tree):
+            engines.append({
+                "id": rule["id"], "label": rule.get("label", rule["id"]),
+                "path": rule["path"], "confidence": "high",
+                "evidence": collect_evidence(rule.get("match", {}), tree)[:4],
+            })
+    return engines
+
+
+def _db_candidate(cands, seen, engine, category, severity, title, why, rel, line, snippet, module):
+    key = (title, rel, line)
+    if key in seen:
+        return
+    seen.add(key)
+    cands.append({
+        "id": "DB-%03d" % (len(cands) + 1),
+        "engine": engine or "mixed",
+        "category": category,
+        "severity_hint": severity,
+        "title": title,
+        "why": why,
+        "file": rel,
+        "line": line,
+        "evidence": redact_matches(str(snippet)[:240]),
+        "module": module,
+        "status": "candidate",
+    })
+
+
+def db_scan(target: Path) -> dict:
+    tree = Tree(target)
+    index = load_modules_index()
+    engines = detect_database_engines(tree, index)
+    engine_ids = {e["id"] for e in engines}
+    schema_files, config_files, code_files = [], [], []
+    for pattern in DB_SCHEMA_PATTERNS:
+        for rel in tree.matching_files(pattern, limit=500):
+            if rel not in schema_files:
+                schema_files.append(rel)
+    for pattern in DB_CONFIG_NAMES:
+        for rel in tree.matching_files(pattern, limit=100):
+            if rel not in config_files:
+                config_files.append(rel)
+    for rel in tree.files:
+        ext = rel.rsplit(".", 1)[-1].lower() if "." in rel else ""
+        if ext in {"php", "py", "js", "jsx", "ts", "tsx", "rb", "java", "kt", "cs", "go", "rs"}:
+            code_files.append(rel)
+            if len(code_files) >= 5000:
+                break
+    candidates, seen = [], set()
+    for rel in schema_files + config_files:
+        path = target / rel
+        if not is_text_file(path):
+            continue
+        text = read_text(path, limit=1_500_000)
+        lower = text.lower()
+        for cid, category, severity, rx, title, why, module in DB_LINE_CHECKS:
+            for m in rx.finditer(text):
+                line = text[:m.start()].count("\n") + 1
+                snippet = text.splitlines()[line - 1] if line - 1 < len(text.splitlines()) else m.group(0)
+                _db_candidate(candidates, seen, next((e["id"] for e in engines if e["path"] == module), ""),
+                              category, severity, title, why, rel, line, snippet, module)
+        # Statement-level table checks.
+        for m in re.finditer(r"CREATE\s+TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?([\w.\"`]+)\s*\((.*?)\)\s*;", text, re.I | re.S):
+            body = m.group(2)
+            line = text[:m.start()].count("\n") + 1
+            if "PRIMARY KEY" not in body.upper():
+                _db_candidate(candidates, seen, "", "design", "High", "Table without a primary key",
+                              "Tables need a primary key for identity, replication and safe updates.",
+                              rel, line, m.group(0)[:200], "16-databases.md")
+            if re.search(r"\b(?:price|amount|balance|total|cost|fee)\w*\b[^,]*\b(?:float|real|double)\b", body, re.I):
+                _db_candidate(candidates, seen, "", "design", "Medium", "Floating-point money column",
+                              "Use numeric/decimal or integer minor units for money.", rel, line, m.group(0)[:200], "16-databases.md")
+            if re.search(r"\b(?:password|secret|token|ssn|card|iban)\b", body, re.I):
+                _db_candidate(candidates, seen, "", "privacy", "Medium", "Sensitive column in table definition",
+                              "Check encryption/tokenisation, masking, access control and retention.", rel, line, m.group(0)[:200], "15-privacy-compliance.md")
+            if "ON DELETE CASCADE" in body.upper():
+                _db_candidate(candidates, seen, "", "design", "Medium", "ON DELETE CASCADE in schema",
+                              "Confirm cascading deletes cannot erase evidence or unrelated data.", rel, line, m.group(0)[:200], "16-databases.md")
+        if "postgresql" in engine_ids or "postgres" in lower:
+            for m in re.finditer(r"CREATE\s+(?:UNIQUE\s+)?INDEX\s+(?!CONCURRENTLY)([^;]+);", text, re.I):
+                line = text[:m.start()].count("\n") + 1
+                _db_candidate(candidates, seen, "postgresql", "migration-safety", "Medium",
+                              "Non-concurrent index build in PostgreSQL migration",
+                              "Can lock writes; use CREATE INDEX CONCURRENTLY on live tables.",
+                              rel, line, m.group(0)[:200], "databases/postgresql.md")
+        for m in re.finditer(r"ALTER\s+TABLE\s+[^;]+ADD\s+COLUMN\s+[^;]+NOT\s+NULL(?![^;]*DEFAULT)[^;]*;", text, re.I | re.S):
+            line = text[:m.start()].count("\n") + 1
+            _db_candidate(candidates, seen, "", "migration-safety", "High",
+                          "ADD COLUMN NOT NULL without a default",
+                          "Existing rows make the migration fail or rewrite/lock the table; use a backfill plan.",
+                          rel, line, m.group(0)[:200], "16-databases.md")
+        # File-specific config checks.
+        for cid, category, severity, name, rx, title, why, module in DB_FILE_CHECKS:
+            if rel.endswith(name):
+                hit = False
+                if rx is not None:
+                    hit = bool(rx.search(text))
+                elif name == "redis.conf":
+                    hit = "requirepass" not in lower and "aclfile" not in lower and re.search(r"bind\s+0\.0\.0\.0|protected-mode\s+no", lower)
+                elif name == "mongod.conf":
+                    hit = "authorization: enabled" not in lower and "authorization: 'enabled'" not in lower and "authorization: \"enabled\"" not in lower
+                if hit:
+                    _db_candidate(candidates, seen, "", category, severity, title, why, rel, 1, text.splitlines()[0] if text.splitlines() else "", module)
+    for rel in code_files:
+        path = target / rel
+        if not is_text_file(path):
+            continue
+        text = read_text(path, limit=1_000_000)
+        for cid, category, severity, rx, title, why, module in DB_LINE_CHECKS:
+            for m in rx.finditer(text):
+                if category not in ("injection", "loading", "caching", "performance", "security"):
+                    continue
+                line = text[:m.start()].count("\n") + 1
+                snippet = text.splitlines()[line - 1] if line - 1 < len(text.splitlines()) else m.group(0)
+                _db_candidate(candidates, seen, "", category, severity, title, why, rel, line, snippet, module)
+        if re.search(r"for\s+.+:\s*\n(?:\s+.+\n){0,3}\s+.*\.(?:query|find|fetch|execute)\s*\(", text):
+            _db_candidate(candidates, seen, "", "loading", "Medium", "Possible N+1 query loop",
+                          "A query inside a loop usually means N+1; batch/eager-load and verify query count.",
+                          rel, 1, "loop with a query inside", "16-databases.md")
+    # Cap and summarize.
+    candidates = candidates[:500]
+    counts = Counter(c["category"] for c in candidates)
+    return {
+        "schema": 1,
+        "generated": iso_now(),
+        "target": str(target),
+        "engines": engines,
+        "caching": detect_caching(tree),
+        "schema_files": schema_files[:200],
+        "config_files": config_files[:200],
+        "candidates": candidates,
+        "counts": dict(counts),
+        "files_scanned": len(schema_files) + len(config_files) + len(code_files),
+    }
+
+
+def render_db_audit_md(report: dict) -> str:
+    lines = ["# Database audit — static candidates", ""]
+    lines.append("Target: `%s` · Generated: %s" % (report["target"], report["generated"]))
+    lines.append("")
+    lines.append("> These are **candidates**, not findings. Confirm each with REFUTE and record it with "
+                 "`audit.py new-finding`; do not run destructive SQL.")
+    lines.append("")
+    lines.append("## Engines and caching")
+    lines.append("")
+    lines.append("- Engines: " + (", ".join(e["label"] for e in report["engines"]) or "none detected"))
+    lines.append("- Caching: " + (", ".join(report.get("caching") or []) or "none detected"))
+    lines.append("- Files: %d" % report["files_scanned"])
+    lines.append("")
+    lines.append("## Candidates")
+    lines.append("")
+    if report["candidates"]:
+        lines.append("| ID | Category | Hint | Location | Check | Module |")
+        lines.append("|---|---|---|---|---|---|")
+        for c in report["candidates"]:
+            lines.append("| %s | %s | %s | `%s:%s` | %s | `%s` |" % (
+                c["id"], c["category"], c["severity_hint"], c["file"], c["line"], c["title"], c["module"]))
+        lines.append("")
+        lines.append("Evidence snippets are in `db-audit.json`. Review the surrounding schema/query/config before reporting.")
+    else:
+        lines.append("No static candidates found. This does not prove the database is safe; review the engine module and coverage.")
+    lines.append("")
+    return "\n".join(lines)
+
+
+def cmd_db(args) -> int:
+    target = resolve_target(args)
+    out = find_report_dir(target, args.out)
+    report = db_scan(target)
+    out.mkdir(parents=True, exist_ok=True)
+    protect_dir(out)
+    save_json(out / "db-audit.json", report)
+    write_text(out / "db-audit.md", render_db_audit_md(report))
+    if args.json:
+        print(json.dumps(report, indent=2, ensure_ascii=False))
+        return 0
+    print("Database audit candidates: %d" % len(report["candidates"]))
+    print("Engines: " + (", ".join(e["label"] for e in report["engines"]) or "none detected"))
+    print("Caching: " + (", ".join(report.get("caching") or []) or "none detected"))
+    print("Files scanned: %d" % report["files_scanned"])
+    print("Saved: %s" % (out / "db-audit.json"))
+    print("Saved: %s" % (out / "db-audit.md"))
+    print("")
+    for c in report["candidates"][:20]:
+        print("%s  %-20s %s:%s  %s" % (c["id"], c["category"], c["file"], c["line"], c["title"]))
+    print("")
+    print("These are hypotheses. REFUTE each one, then record with audit.py new-finding.")
+    return 0
 
 
 def native_scan(target: Path, raw: Path) -> dict:
@@ -2557,6 +2899,11 @@ def render_report_md(data: dict, out: Path) -> str:
         lines.append("Run `audit.py detect --write` to populate `inventory.md`.")
     if (out / "threat-model.md").is_file():
         lines.append("- Threat model: `threat-model.md`")
+    db = load_json(out / "db-audit.json", {}) or {}
+    if db:
+        lines.append("- Databases: " + (", ".join(e.get("label") for e in db.get("engines", [])) or "mixed") +
+                     ("; caching: " + ", ".join(db.get("caching") or []) if db.get("caching") else ""))
+        lines.append("- Database static candidates: %d (see `db-audit.md`; candidates still require REFUTE)" % len(db.get("candidates") or []))
     lines.append("")
     lines.append("## 4. Findings (summary table)")
     lines.append("")
@@ -2652,6 +2999,7 @@ def render_report_md(data: dict, out: Path) -> str:
     lines.append("| `inventory.md` / `inventory.json` | stack and attack surface |")
     lines.append("| `coverage.md` | reviewed / skimmed / not reviewed ledger and tool table |")
     lines.append("| `threat-model.md` | STRIDE model (standard/deep) |")
+    lines.append("| `db-audit.md` / `db-audit.json` | static database candidates (schema, migrations, queries, config, caching) |")
     lines.append("| `raw/` | scanner output and `_tools.tsv` / `_consent.json` |")
     lines.append("| `learning.md` / `learning.json` | improvement proposals and upstream issue drafts |")
     lines.append("| `summary.json` | machine-readable final summary |")
@@ -3042,6 +3390,7 @@ def build_summary(out: Path, target: Path, data: dict, val: dict) -> dict:
     meta = data.get("meta") or {}
     scan = load_json(out / "raw" / "_scan.json", {}) or {}
     consent = load_json(out / "raw" / "_consent.json", {}) or {}
+    db = load_json(out / "db-audit.json", {}) or {}
     learning = load_learning(out)
     coverage = read_text(out / "coverage.md") if (out / "coverage.md").is_file() else ""
     reviewed = len(re.findall(r"\|\s*(full|skimmed)\s*\|", coverage))
@@ -3064,6 +3413,10 @@ def build_summary(out: Path, target: Path, data: dict, val: dict) -> dict:
                    "not_installed": consent.get("not_installed", []),
                    "network_allowed": consent.get("network_allowed", False),
                    "ran": [t.get("tool") for t in scan.get("tools", []) if str(t.get("result", "")).startswith("ran")]},
+        "database": {"engines": [e.get("label") for e in db.get("engines", [])],
+                      "candidates": len(db.get("candidates") or []),
+                      "counts": db.get("counts", {}),
+                      "report": "db-audit.md" if db else ""},
         "learning": {"count": len(learning.get("entries") or []),
                       "entries": [{"id": e.get("id"), "title": e.get("title"), "kind": e.get("kind"),
                                    "issue_url": e.get("issue_url")} for e in learning.get("entries") or []]},
@@ -3091,6 +3444,11 @@ def cmd_finish(args) -> int:
     if not args.no_learn:
         entries = entries_from_report(out, target)
         write_learning(out, target, entries)
+    inv = load_json(out / "inventory.json", {}) or {}
+    if inv.get("databases") and not (out / "db-audit.json").is_file():
+        db_report = db_scan(target)
+        save_json(out / "db-audit.json", db_report)
+        write_text(out / "db-audit.md", render_db_audit_md(db_report))
     render_all(out, data, write_report=True)
     render_coverage_from_scan(out)
     summary = build_summary(out, target, data, val)
@@ -3105,6 +3463,9 @@ def cmd_finish(args) -> int:
     print("Coverage:  %d reviewed, %d not reviewed" % (summary["coverage"]["reviewed"], summary["coverage"]["not_reviewed"]))
     print("Tools:     %d approved, %d declined, %d not installed" % (
         len(summary["tools"]["approved"]), len(summary["tools"]["declined"]), len(summary["tools"]["not_installed"])))
+    if summary.get("database", {}).get("engines"):
+        print("Databases: %s; %d static candidate(s)" % (
+            ", ".join(summary["database"]["engines"]), summary["database"]["candidates"]))
     print("Learning:  %d proposal(s) — %s" % (summary["learning"]["count"], out / LEARNING_MD))
     if (data.get("meta") or {}).get("status") != "final":
         print("WARNING: meta.status is not 'final'. Set it to final after human review, then run validate --strict.")
@@ -3213,6 +3574,7 @@ def cmd_status(args) -> int:
     inv = load_json(out / "inventory.json", {}) or {}
     scan = load_json(out / "raw" / "_scan.json", {}) or {}
     consent = load_json(out / "raw" / "_consent.json", {}) or {}
+    db = load_json(out / "db-audit.json", {}) or {}
     learning = load_learning(out)
     coverage = read_text(out / "coverage.md") if (out / "coverage.md").is_file() else ""
     if data is None:
@@ -3247,6 +3609,8 @@ def cmd_status(args) -> int:
         next_steps.append("fill threat-model.md (STRIDE on the top 3 assets)")
     if not scan:
         next_steps.append("show the tool plan (`audit.py scan --plan`), ask the owner, then run --native-only or --run --tools <ids>")
+    if inv.get("databases") and not db:
+        next_steps.append("run `audit.py db` for database design/migration/query/cache candidates")
     if learning.get("entries"):
         next_steps.append("review learning.md; ask the owner whether to report proposals upstream")
     if findings:
@@ -3273,6 +3637,8 @@ def cmd_status(args) -> int:
         "tools_ran": len(tools_ran), "scanner_files": scan.get("files", 0),
         "tools": {"approved": consent.get("approved", []), "declined": consent.get("declined", []),
                    "not_installed": consent.get("not_installed", [])},
+        "database": {"engines": [e.get("label") for e in db.get("engines", [])],
+                      "candidates": len(db.get("candidates") or []), "counts": db.get("counts", {})},
         "learning": len(learning.get("entries") or []),
         "report_stale": stale, "missing_finding_md": missing_md,
         "next": next_steps,
@@ -3289,6 +3655,10 @@ def cmd_status(args) -> int:
     print("Scanners: %d tool(s) with output, %d file(s) swept" % (len(tools_ran), scan.get("files", 0)))
     if consent:
         print("Tool consent: %d approved, %d declined" % (len(consent.get("approved") or []), len(consent.get("declined") or [])))
+    if db:
+        print("Database: %s; %d static candidate(s)" % (
+            ", ".join(e.get("label") for e in db.get("engines", [])) or "mixed",
+            len(db.get("candidates") or [])))
     print("Learning: %d proposal(s)" % len(learning.get("entries") or []))
     if stale:
         print("Stale: " + "; ".join(stale))
@@ -3347,6 +3717,10 @@ def build_parser():
     p.add_argument("--installed", action="store_true", help="only tools installed on this machine")
     p.add_argument("--all-platforms", action="store_true", help="do not filter by the current OS")
     p.set_defaults(func=cmd_tools)
+
+    p = sub.add_parser("db", help="static database audit: schema, migrations, queries, config, caching")
+    add_common(p)
+    p.set_defaults(func=cmd_db)
 
     p = sub.add_parser("init", help="scaffold the report directory (idempotent)")
     add_common(p)

@@ -35,6 +35,10 @@ Numbered list; each item links to `findings/F-###.md`; group quick wins (<1 h) s
 ## 3. Attack surface & architecture notes
 Stack, entry points, trust boundaries, assets (from `inventory.md`). Link `threat-model.md`.
 
+### Database audit
+Engines/caching, `db-audit.md` candidates, schema/migration/query/config review status. Candidates are
+hypotheses; each is refuted or recorded as a finding.
+
 ## 4. Findings (summary table)
 | ID | Title | Priority | Status | CWE | Top10:2025 | Component | Fix effort |
 |---|---|---|---|---|---|---|---|

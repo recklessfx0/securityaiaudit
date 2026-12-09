@@ -75,6 +75,11 @@ def main(argv):
                 errors.append(f"modules.json {key}: duplicate ids")
             for item in index.get(key, []):
                 note_path(item.get("path", ""), key + ":" + str(item.get("id")))
+        db_ids = [x.get("id") for x in index.get("databases", [])]
+        if len(db_ids) != len(set(db_ids)):
+            errors.append("modules.json databases: duplicate ids")
+        for item in index.get("databases", []):
+            note_path(item.get("path", ""), "database:" + str(item.get("id")))
         for rule in index.get("rules", []):
             if not rule.get("load"):
                 errors.append(f"modules.json rule {rule.get('id')}: no 'load' list")
@@ -86,6 +91,8 @@ def main(argv):
         actual = [f for f in numbered]
         actual += ["languages/" + f for f in os.listdir(os.path.join(pack, "languages")) if f.endswith(".md")]
         actual += ["frameworks/" + f for f in os.listdir(os.path.join(pack, "frameworks")) if f.endswith(".md")]
+        actual += ["databases/" + f for f in os.listdir(os.path.join(pack, "databases"))
+                   if f.endswith(".md") and f != "README.md"]
         for f in sorted(set(actual)):
             if f not in referenced:
                 errors.append(f"module {f} exists but modules.json never references it")
@@ -93,10 +100,11 @@ def main(argv):
 
     # 3. README lists of languages/frameworks match the directories
     readme = read("README.md")
-    for sub in ["languages", "frameworks"]:
+    for sub in ["languages", "frameworks", "databases"]:
         m = re.search(rf"^\s*{sub}/\s+(.+)$", readme, re.M)
         listed = set(m.group(1).split()) if m else set()
-        actual = {f[:-3] for f in os.listdir(os.path.join(pack, sub)) if f.endswith(".md")}
+        actual = {f[:-3] for f in os.listdir(os.path.join(pack, sub))
+                  if f.endswith(".md") and f != "README.md"}
         for x in sorted(actual - listed):
             errors.append(f"README {sub}/ line does not list {x}")
         for x in sorted(listed - actual):
@@ -252,7 +260,7 @@ def main(argv):
         errors.append("README.md does not mention the audit.py toolkit")
     if "INSTALL.ps1" not in readme:
         errors.append("README.md does not mention INSTALL.ps1")
-    for phrase in ("audit.py tools", "--plan", "audit.py finish", "learn", "security-audit/SKILL.md"):
+    for phrase in ("audit.py tools", "audit.py db", "--plan", "audit.py finish", "learn", "security-audit/SKILL.md"):
         if phrase not in readme:
             errors.append(f"README.md does not document {phrase!r}")
     if "tools.json" not in readme:

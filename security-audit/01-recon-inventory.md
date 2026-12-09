@@ -24,6 +24,8 @@ Map to modules: PHP→`languages/php.md`, etc. Detect framework by marker files 
 - File ingestion (upload, import CSV/XML/JSON/ZIP, avatar, attachments) and file serving/download.
 - Bot/command surfaces (Discord slash commands, message listeners, interaction components, modals) — user text reaches code AND LLMs.
 - Inter-service: DB, Redis, message brokers, internal HTTP, gRPC, WebSocket, SSE.
+- Database layer: schema files, migrations, ORM models, seeders/fixtures, dumps, local DB files, cache
+  configuration, connection-pool/TLS settings, read replicas and read/write split.
 - LLM prompts: every place user or third-party text is concatenated into a prompt; every tool/function the model may call.
 
 Route listing helpers: `php artisan route:list` · `flask routes` · `python manage.py show_urls` · `grep -RIn "Route::\|\$router->\|->get(\|->post(\|@app.route\|@router\.\|app\.\(get\|post\|put\|delete\|use\)\|@RequestMapping\|@GetMapping"`.

@@ -1,6 +1,6 @@
 # Tooling reference
 
-The canonical catalog is [`tools.json`](tools.json): **68 optional tools** across secrets, SAST, SCA/SBOM,
+The canonical catalog is [`tools.json`](tools.json): **88 optional tools** across secrets, SAST, SCA/SBOM,
 IaC/containers, DAST/API, LLM, mobile, host/network, debug, cloud and supply-chain. Every entry has a
 description, supported platforms (Windows/Linux/macOS), risk class, network use, install hint and upstream
 link. **Nothing is installed automatically.**
@@ -41,6 +41,8 @@ The decision is saved in `security-audit-report/raw/_consent.json` and included 
 | `dast` | ZAP, Nuclei, Nikto, ffuf | authorised live targets only |
 | `api` | Schemathesis | schema-driven API testing |
 | `llm` | Promptfoo, garak, PyRIT | prompt injection, agency, leakage |
+| `database` | SQLFluff, Squawk, Atlas, Prisma, Alembic, Flyway, Liquibase, psql, mysql, sqlite3, sqlcmd, mongosh, cqlsh, clickhouse-client, pg_dump, sqlmap | schema/migration/query/config review |
+| `cache` | redis-cli, valkey-cli, memcached-tool | cache auth, exposure, TTL, invalidation |
 | `mobile` | MobSF, jadx, Frida | APK/IPA static and dynamic analysis |
 | `host` | Lynis, osquery, ClamAV, Sysinternals | local host hardening and visibility |
 | `network` | Nmap, tshark, testssl.sh, SSLyze, OpenSSL | scoped network/TLS review |
@@ -50,8 +52,8 @@ The decision is saved in `security-audit-report/raw/_consent.json` and included 
 
 ## Automated subset
 
-`audit.py scan` can orchestrate 24 tools when installed and applicable: gitleaks, trufflehog, semgrep,
-bandit, Psalm, PHPStan, gosec, Brakeman, ShellCheck, OSV-Scanner, Trivy, Syft, npm/pnpm/yarn audit,
+`audit.py scan` can orchestrate 25 tools when installed and applicable: gitleaks, trufflehog, semgrep,
+bandit, Psalm, PHPStan, gosec, Brakeman, ShellCheck, OSV-Scanner, Trivy, Syft, SQLFluff, npm/pnpm/yarn audit,
 pip-audit, Composer audit, govulncheck, cargo-audit, bundler-audit, Checkov, Hadolint, zizmor and
 actionlint. Everything else in the catalog is a **manual** tool: read the entry, ask the owner, run it
 yourself, and record the evidence.

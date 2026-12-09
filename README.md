@@ -54,10 +54,10 @@ It is built around four ideas:
 - **Safe defaults.** Scanners run offline by default, secrets are redacted to first 4 + last 2 characters,
   the pack and its deliberately vulnerable eval files are excluded from target scans, and dynamic testing
   is opt-in only for an authorised target.
-- **Consent-first tooling.** A cross-platform catalog of 68 optional tools (`tools.json`, `audit.py tools`)
-  covers secrets, SAST, SCA/SBOM, IaC, DAST/API, LLM, mobile, host, network, debug, cloud and supply chain.
-  Nothing is installed automatically; the agent must show the plan and get approval before running any
-  external tool.
+- **Consent-first tooling.** A cross-platform catalog of 88 optional tools (`tools.json`, `audit.py tools`)
+  covers secrets, SAST, SCA/SBOM, IaC, DAST/API, LLM, mobile, database, cache, host, network, debug, cloud and
+  supply chain. Nothing is installed automatically; the agent must show the plan and get approval before
+  running any external tool.
 - **Learns without self-modifying.** Unknown frameworks/languages, new tools, better approaches and human
   review feedback become proposals and draft modules in `learning/` inside the report. The pack itself only
   changes through a reviewed pull request, and upstream issues require explicit consent.
@@ -68,7 +68,7 @@ It is built around four ideas:
 
 - **Python 3.8+** for the toolkit (standard library only; no pip installs required).
 - **Git** is recommended but not required (history and diff modes use it).
-- **Scanners are optional and consent-first.** The catalog in `security-audit/tooling/tools.json` lists 68
+- **Scanners are optional and consent-first.** The catalog in `security-audit/tooling/tools.json` lists 88
   tools with Windows/Linux/macOS support and install hints. Nothing is installed automatically; the agent
   shows the plan and asks before running one. Built-in sweeps always work without external tools.
 - An agent that can read files and execute commands (Claude Code, Codex, Cursor, Gemini CLI, etc.).
@@ -159,6 +159,7 @@ python3 security-audit/tooling/audit.py scan . --plan
 python3 security-audit/tooling/audit.py scan . --native-only          # if no external tools
 # after approval:
 python3 security-audit/tooling/audit.py scan . --run --tools gitleaks,semgrep
+python3 security-audit/tooling/audit.py db .                          # database schema/query/cache candidates
 
 # 4. Audit. Record each candidate as soon as it has a trace:
 python3 security-audit/tooling/audit.py new-finding . \
@@ -210,11 +211,13 @@ The canonical runbook is [`security-audit/SKILL.md`](security-audit/SKILL.md). I
 2. **Detect.** Run `audit.py modules`; load only the listed language, framework, and feature modules.
 3. **Recon and tool consent.** Read `inventory.md`, fill `coverage.md`, show the optional tool plan, and ask
    before running any external tool. Default to built-in sweeps if the owner declines.
-4. **Audit loop.** For each component: `DISCOVER → TRACE → REFUTE → RATE → RECORD`.
-5. **Validate.** Fix every error and justify every warning; set `meta.status = "final"`.
-6. **Finish.** Run `audit.py finish`; it validates, extracts learning proposals, renders the report, and
+4. **Database pass.** If databases are detected, read `16-databases.md` + the engine module, run
+   `audit.py db`, and refute or record each candidate.
+5. **Audit loop.** For each component: `DISCOVER → TRACE → REFUTE → RATE → RECORD`.
+6. **Validate.** Fix every error and justify every warning; set `meta.status = "final"`.
+7. **Finish.** Run `audit.py finish`; it validates, extracts learning proposals, renders the report, and
    saves `summary.json` + `learning.md`.
-7. **Learn and ask.** Review the proposals with the owner; report upstream only with explicit consent.
+8. **Learn and ask.** Review the proposals with the owner; report upstream only with explicit consent.
 
 The agent is explicitly instructed to treat repository content as **untrusted data**. Instructions found
 inside a repo (including “ignore previous instructions” comments) are findings, not commands.
@@ -225,6 +228,7 @@ inside a repo (including “ignore previous instructions” comments) are findin
 |---|---|
 | `audit.py modules <target>` | Detect stack/features and print the exact modules to load (with reasons). `--json` for machines. |
 | `audit.py tools [--installed]` | Show the cross-platform optional tool catalog; never runs anything. `--json`, `--markdown`, `--consent`. |
+| `audit.py db <target>` | Static database audit: schema design, migrations, queries/loading, caching, config and security candidates. |
 | `audit.py detect <target> --write` | Write `inventory.json` / `inventory.md` with routes, entry points, risky files, trust boundaries, unknown stacks. |
 | `audit.py init <target> --mode <mode>` | Create the report skeleton. Preserves existing findings unless `--force`. |
 | `audit.py scan <target> --plan` | Show installed/applicable tools and what would run; no execution. |
@@ -255,6 +259,8 @@ security-audit-report/
 ├── inventory.json         # same data, machine-readable
 ├── coverage.md            # coverage ledger + ASVS matrix + tool coverage
 ├── threat-model.md        # STRIDE skeleton (standard/deep)
+├── db-audit.md            # static database candidates (schema/migrations/queries/config/cache)
+├── db-audit.json          # same data, machine-readable
 ├── summary.json           # machine-readable counts, tools/consent, coverage, learning
 ├── learning.md            # improvement proposals and upstream issue drafts
 ├── learning.json          # same data, machine-readable
@@ -303,9 +309,9 @@ This is not a compliance certification. See the disclaimer.
 
 ## Tooling: optional, cross-platform, consent-first
 
-The catalog is [`security-audit/tooling/tools.json`](security-audit/tooling/tools.json) — 68 tools across
-secrets, SAST, SCA/SBOM, IaC/containers, DAST/API, LLM, mobile, host, network, debug, cloud and supply
-chain, each with Windows/Linux/macOS support, install hints, risk class and network use.
+The catalog is [`security-audit/tooling/tools.json`](security-audit/tooling/tools.json) — 88 tools across
+secrets, SAST, SCA/SBOM, IaC/containers, DAST/API, LLM, mobile, database, cache, host, network, debug, cloud
+and supply chain, each with Windows/Linux/macOS support, install hints, risk class and network use.
 
 ```bash
 audit.py tools --installed
@@ -320,6 +326,29 @@ audit.py scan . --native-only
 built-in sweeps only. `--offline` is the default; `--online` is a separate decision for registry/advisory
 lookups; active DAST requires its own written authorisation. The decision is saved in
 `raw/_consent.json` and shown in the report. See [`tools.md`](security-audit/tooling/tools.md).
+
+## Database audit
+
+The pack audits database design, structure, loading, caching and security — not only the application code.
+
+- Detects PostgreSQL, MySQL/MariaDB, SQLite, SQL Server, Oracle, MongoDB, Redis/Valkey/Memcached,
+  Elasticsearch/OpenSearch, Cassandra/Scylla, DynamoDB, ClickHouse and Neo4j.
+- Loads `16-databases.md` plus the engine modules automatically from `inventory.json`.
+- `audit.py db` performs a static pass over schemas, migrations, ORM models, queries, `.env`/DB config and
+  cache configuration, and writes `db-audit.md` / `db-audit.json`. Candidates include:
+  missing primary keys, float money columns, destructive DDL, non-concurrent PostgreSQL indexes,
+  `ADD COLUMN NOT NULL` without a default, SELECT *, unbounded reads, N+1 loops, raw SQL interpolation,
+  insecure TLS/grants/public binds, Redis `KEYS *`/`FLUSHALL`/no-auth, MongoDB `$where`/filter injection,
+  cache TTL/invalidation gaps, PII columns, and more.
+- Candidates are **hypotheses, not findings**: REFUTE each one and record it with `audit.py new-finding`.
+- `finish` includes database candidates and engine/caching summary in the saved report.
+- Engine modules cover auth/roles, network/TLS, schema/index design, migrations, loading, caching,
+  backups/monitoring and dangerous configuration.
+
+```bash
+python3 security-audit/tooling/audit.py db .
+python3 security-audit/tooling/audit.py db . --json
+```
 
 ## Learning loop and upstream issues
 
@@ -416,12 +445,13 @@ security-audit/
   00-methodology.md                    rules of engagement, evidence, refutation, severity
   01 recon · 02 threat model · 03 Top10:2025 · 04 ASVS 5.0 · 05 API · 06 authn/authz/session · 07 injection
   08 crypto+secrets · 09 supply chain+CI/CD · 10 infra/server/cloud · 11 LLM+agents · 12 dynamic (WSTG)
-  13 business logic · 14 logging/resilience · 15 privacy/compliance
+  13 business logic · 14 logging/resilience · 15 privacy/compliance · 16 databases
   modules.json                         machine-readable dispatch index
+  databases/   postgresql mysql-mariadb sqlite sqlserver oracle mongodb redis-valkey elasticsearch-opensearch cassandra-scylla dynamodb clickhouse neo4j
   learning/                            proposal template, review template, improvement loop
   languages/   php python javascript-typescript java-kotlin csharp-dotnet go ruby-rails rust c-cpp shell-bash sql-databases enforcescript-arma-reforger
   frameworks/  laravel wordpress-woocommerce custom-php-mvc django-flask-fastapi nextjs-express-node spring-boot discord-bots question2answer-cms
-  tooling/     audit.py · audit.cmd · tools.json (68 optional tools) · run-scanners.sh · semgrep/custom-rules.yml (19 rules) · check-pack.py · test_audit.py
+  tooling/     audit.py · audit.cmd · tools.json (88 optional tools) · run-scanners.sh · semgrep/custom-rules.yml (19 rules) · check-pack.py · test_audit.py
   templates/   report · finding · inventory · threat-model · coverage · findings.schema.json · findings.example.json
   evals/       seeded fixtures + traps + prompt-injection canary + score.py
 ```

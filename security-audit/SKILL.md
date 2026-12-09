@@ -69,6 +69,8 @@ manual probe proves the detection wrong; then record why in `coverage.md`.
 | `13-business-logic-abuse.md` | money, credits, orders, coupons, quotas, marketplaces |
 | `14-logging-resilience.md` | finish — logging, error handling, fail-secure, resilience |
 | `15-privacy-compliance.md` | user data, EU users, payments (informational, not legal advice) |
+| `16-databases.md` | database schema, migrations, queries, caching, security, operations |
+| `databases/<engine>.md` | PostgreSQL, MySQL, SQLite, SQL Server, Oracle, MongoDB, Redis, Elasticsearch, Cassandra, DynamoDB, ClickHouse, Neo4j |
 | `languages/<x>.md` | one per detected language — sources, sinks, grep patterns, tools |
 | `frameworks/<x>.md` | one per detected framework/CMS — framework-specific bypasses |
 
@@ -78,6 +80,7 @@ manual probe proves the detection wrong; then record why in `coverage.md`.
 $AUDIT scan <target> --offline         # default: no network; built-in sweeps only unless approved
 $AUDIT scan <target> --plan            # show optional external tools, installed/applicable, no execution
 $AUDIT scan <target> --update-coverage # copy the tool table into coverage.md
+$AUDIT db <target>                     # static database design/migration/query/cache candidates
 ```
 
 ### Ask before external tools (mandatory)
@@ -99,7 +102,8 @@ The consent decision is saved in `raw/_consent.json` and shown in the final repo
 installed or not approved is reported as skipped, never as clean.
 
 Read `security-audit-report/inventory.md` and `raw/`:
-- `inventory.md` — stack, entry points, route hints, risky files, modules to load.
+- `inventory.md` — stack, databases, entry points, route hints, risky files, modules to load.
+- `db-audit.md` / `db-audit.json` — static database candidates; each still needs REFUTE.
 - `raw/grep-*.txt` — hypotheses, never findings. Every hit goes through REFUTE.
 - `raw/_tools.tsv` / `_scan.json` — what actually ran; never claim a skipped tool ran.
 
@@ -191,6 +195,8 @@ $AUDIT learn <target> --report --yes      # only after explicit owner approval
 - [ ] Every finding has `file:line` evidence, a source→sink trace, preconditions, impact, refutation,
       CWE/OWASP mapping, and a minimal fix.
 - [ ] `audit.py validate` exits 0; `meta.status=final`; `residual_risk` filled.
+- [ ] If databases were detected, `16-databases.md` + engine module reviewed, `audit.py db` run, and its
+      candidates either refuted or recorded as findings.
 - [ ] Every `not reviewed` coverage row has a reason; ASVS chapters are `not verified`, not `pass`.
 - [ ] `audit.py finish` saved `REPORT.md`, `summary.json`, `learning.md`/`learning.json`, and drafts.
 - [ ] The owner was asked whether to report learning proposals upstream; nothing was posted without consent.

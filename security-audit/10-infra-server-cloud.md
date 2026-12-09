@@ -36,3 +36,8 @@ Public buckets, over-broad IAM (`*:*`), long-lived keys, metadata service v1 (re
 
 ## DNS / email (domain-level)
 SPF/DKIM/DMARC (p=quarantine/reject), CAA records, no dangling CNAMEs (subdomain takeover), DNSSEC optional, registrar lock + 2FA, expiry monitoring.
+
+## Database infrastructure
+The database is a server and a cloud asset: private network/security group, no public port, TLS, auth,
+least-privilege roles, encryption/backups, monitoring and patch level. Review engine-specific configuration in
+`16-databases.md` and `databases/<engine>.md`; do not treat “managed service” as automatically safe.

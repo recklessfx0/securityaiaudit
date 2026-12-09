@@ -292,6 +292,60 @@ class UserController {
         self.assertIn("gitleaks", auto)
         self.assertIn("semgrep", auto)
         self.assertIn("osv-scanner", auto)
+        self.assertIn("sqlfluff", auto)
+        categories = {t["category"] for t in tools}
+        self.assertIn("database", categories)
+        self.assertIn("cache", categories)
+
+    def test_database_detection_and_dispatch(self):
+        write(self.proj / "migrations" / "001.sql",
+              "CREATE TABLE users (id INTEGER, email TEXT, price FLOAT, password TEXT);\n"
+              "ALTER TABLE users ADD COLUMN role TEXT NOT NULL;\n"
+              "CREATE INDEX idx_users_email ON users(email);\n"
+              "DROP TABLE old_table;\n")
+        write(self.proj / "schema.prisma", "datasource db { provider = \"postgresql\" }\n")
+        write(self.proj / "redis.conf", "bind 0.0.0.0\nprotected-mode no\n")
+        write(self.proj / "app.py", "cur.execute(f\"SELECT * FROM users WHERE id = {id}\")\n")
+        p = self.run_cli("modules", ".", "--json")
+        data = json.loads(p.stdout)
+        db_ids = {x["id"] for x in data["databases"]}
+        self.assertIn("postgresql", db_ids)
+        self.assertIn("redis-valkey", db_ids)
+        paths = {m["path"] for m in data["modules"]}
+        self.assertIn("16-databases.md", paths)
+        self.assertIn("databases/postgresql.md", paths)
+        self.assertIn("databases/redis-valkey.md", paths)
+
+    def test_db_command_writes_candidates(self):
+        write(self.proj / "migrations" / "001.sql",
+              "CREATE TABLE users (id INTEGER, email TEXT, price FLOAT, password TEXT);\n"
+              "ALTER TABLE users ADD COLUMN role TEXT NOT NULL;\n"
+              "CREATE INDEX idx_users_email ON users(email);\n"
+              "DROP TABLE old_table;\n")
+        write(self.proj / "schema.prisma", "datasource db { provider = \"postgresql\" }\n")
+        write(self.proj / "redis.conf", "bind 0.0.0.0\nprotected-mode no\n")
+        p = self.run_cli("db", ".", "--json")
+        data = json.loads(p.stdout)
+        titles = " ".join(c["title"] for c in data["candidates"])
+        self.assertIn("primary key", titles.lower())
+        self.assertIn("destructive", titles.lower())
+        self.assertIn("non-concurrent", titles.lower())
+        self.assertIn("Redis", " ".join(e["label"] for e in data["engines"]))
+        report = self.proj / "security-audit-report"
+        self.assertTrue((report / "db-audit.json").exists())
+        self.assertTrue((report / "db-audit.md").exists())
+
+    def test_finish_includes_database_report(self):
+        write(self.proj / "schema.sql", "CREATE TABLE users (id INTEGER, email TEXT);\n")
+        write(self.proj / "redis.conf", "bind 0.0.0.0\nprotected-mode no\n")
+        self.init()
+        self.run_cli("db", ".")
+        self.run_cli("finish", ".")
+        report = self.proj / "security-audit-report"
+        text = (report / "REPORT.md").read_text(encoding="utf-8")
+        self.assertIn("Database", text)
+        summary = json.loads((report / "summary.json").read_text(encoding="utf-8"))
+        self.assertGreaterEqual(summary["database"]["candidates"], 1)
 
     def test_scan_plan_does_not_execute_or_create_report(self):
         p = self.run_cli("scan", ".", "--plan", "--json")

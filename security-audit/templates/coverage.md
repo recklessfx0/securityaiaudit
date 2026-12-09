@@ -24,6 +24,12 @@ Target: `<path>` · Mode: `<triage|standard|deep|diff|llm|config>` · Date: `<YY
 - Network allowed for scanners: no by default.
 - Built-in sweeps always run; external tools are optional.
 
+## Database coverage
+
+| Engine | Schema/design | Migrations | Queries/loading | Caching | Security/config | Result |
+|---|---|---|---|---|---|---|
+| PostgreSQL / MySQL / SQLite / … | | | | | | not reviewed |
+
 ## ASVS 5.0 L2 chapter matrix
 
 | Chapter | Result (pass/fail/n.a./not verified) | Findings |

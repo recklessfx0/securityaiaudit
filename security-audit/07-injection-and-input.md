@@ -28,3 +28,7 @@ For each class: **Sources** (where input enters) → **Sinks** (where it is inte
 2. For each source grep downstream usage; follow through helpers/services/models; note sanitisers and whether they match the sink context.
 3. **Second-order/stored**: data validated on write but unsafe on read (stored XSS, stored SQLi in `ORDER BY` from DB).
 4. Treat LLM output and bot message content as untrusted input to every sink above.
+
+**Database layer**: parameterised SQL/NoSQL is not optional. Review raw ORM queries, dynamic identifiers
+(table/column/sort), stored procedures, `LIKE`/`IN` construction, and NoSQL operator injection. See
+`16-databases.md` and the engine module for the full database injection/design/loading checks.
