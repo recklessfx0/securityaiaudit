@@ -1,0 +1,101 @@
+{
+  "schema": "security-audit-findings/2",
+  "meta": {
+    "project": "example-shop",
+    "date": "2026-12-09",
+    "mode": "standard",
+    "commit": "abc1234",
+    "target": ".",
+    "auditor": "LLM-assisted (model: <name>) — human review recommended before acting on P0/P1",
+    "model": "<model>",
+    "tools": ["semgrep 1.x (custom rules)", "gitleaks 8.x (redacted)", "audit.py native-grep"],
+    "dynamic": "no",
+    "language": "en",
+    "status": "draft",
+    "scope": ["src/", "config/", ".github/workflows/"],
+    "out_of_scope": ["vendor/", "deployed infrastructure", "the audit pack itself"],
+    "executive_summary": "Two issues dominate: an unauthenticated SQL injection in the account lookup and a live-looking cloud key in configuration. Rotate the key first, then parameterise the query and add a regression test.",
+    "positive_observations": [
+      {
+        "title": "Parameterised queries in the billing module",
+        "evidence": "src/Billing/InvoiceRepository.php:88 — PDO prepared statements with bound parameters"
+      },
+      {
+        "title": "CSRF protection enabled globally",
+        "evidence": "src/Http/Middleware/VerifyCsrfToken.php:21 — no exclusions in $except"
+      }
+    ],
+    "compliance": [
+      "GDPR Art. 32: the SQL injection exposes account data and must be treated as a personal-data breach risk if exploited.",
+      "If card data is handled, PCI DSS 4.0.1 requires the injection fix before the next assessment."
+    ],
+    "residual_risk": "Admin panel and background workers were only skimmed; review them before closing the audit."
+  },
+  "findings": [
+    {
+      "id": "F-001",
+      "title": "Unauthenticated SQL injection in account lookup",
+      "summary": "The public account lookup concatenates the `email` query parameter into SQL, so an unauthenticated attacker can read or modify the users table.",
+      "priority": "P0",
+      "status": "Confirmed",
+      "confidence": "High",
+      "cvss4": {
+        "vector": "CVSS:4.0/AV:N/AC:L/AT:N/PR:N/UI:N/VC:H/VI:H/VA:N/SC:N/SI:N/SA:N",
+        "score": 9.3
+      },
+      "cwe": ["CWE-89"],
+      "owasp_top10_2025": ["A05"],
+      "asvs": ["V1.2.4", "V2.2.1"],
+      "extra_ids": ["API8:2023"],
+      "component": "AccountController::lookup",
+      "exposure": "internet, unauthenticated",
+      "locations": [
+        {"file": "src/Http/Controllers/AccountController.php", "line": 42, "symbol": "lookup"}
+      ],
+      "trace": [
+        "src/Http/Controllers/AccountController.php:38 — `$email = $_GET['email']` enters from the query string",
+        "src/Http/Controllers/AccountController.php:42 — `$email` is interpolated into `SELECT ... WHERE email = '$email'`",
+        "src/Database/Connection.php:17 — the raw string is executed by `$pdo->query()`"
+      ],
+      "preconditions": "None beyond network access to GET /account/lookup; no authentication or feature flag.",
+      "tool_evidence": "Semgrep custom rule php-sql-string-concat matched AccountController.php:42; manual trace confirms the sink.",
+      "refutation_attempted": "Checked for a query builder, PDO prepare, WAF and input validation. The controller calls `$pdo->query()` directly, `$_GET['email']` is not cast, and no middleware validates it, so refutation fails.",
+      "impact": "An attacker can extract password hashes, emails and roles, and can modify or delete accounts. Because the endpoint is unauthenticated, this is internet-exposed mass data exposure.",
+      "poc": "GET /account/lookup?email=' OR '1'='1  — returns every account instead of one (canary values only, never run against production).",
+      "fix": "Use a prepared statement with a bound parameter:\n\n```php\n$stmt = $pdo->prepare('SELECT id, email, role FROM users WHERE email = :email');\n$stmt->execute([':email' => $email]);\n```\n\nSystemic: route all reads through the repository layer and add a CI Semgrep gate for the `php-sql-string-concat` rule.",
+      "regression_test": "PHPUnit test posts `email=' OR '1'='1` and asserts exactly one row / zero rows, plus a Semgrep CI rule that fails on concatenated SQL.",
+      "references": [
+        "CWE-89: https://cwe.mitre.org/data/definitions/89.html",
+        "OWASP SQL Injection Prevention Cheat Sheet"
+      ]
+    },
+    {
+      "id": "F-002",
+      "title": "Live-looking cloud access key committed in configuration",
+      "summary": "An AWS access key is committed in `config/services.php`; anyone with repository access can use it against the account until it is rotated.",
+      "priority": "P0",
+      "status": "Confirmed",
+      "confidence": "High",
+      "cwe": ["CWE-798", "CWE-321"],
+      "owasp_top10_2025": ["A02"],
+      "asvs": ["V13.3.1", "V14.2.1"],
+      "component": "config/services.php",
+      "exposure": "repository readers / anyone with the leaked file",
+      "locations": [
+        {"file": "config/services.php", "line": 7, "symbol": "aws"}
+      ],
+      "trace": [
+        "config/services.php:7 — literal access key ID and secret are assigned",
+        "git log --all -- config/services.php — the value is present in history, not only the working tree"
+      ],
+      "preconditions": "Read access to the repository or any copy of the file (CI logs, backups, forks).",
+      "tool_evidence": "gitleaks (redacted) + audit.py native-grep pattern aws-access-key.",
+      "refutation_attempted": "Checked whether the key is a documented placeholder or restricted to a sandbox. The value is not in a `.example` file, has no `EXAMPLE` marker, and the secret is paired with a real-looking secret; treat it as live until the owner confirms rotation.",
+      "impact": "An attacker can use the key to access whatever the IAM principal allows (S3, SES, etc.), leading to data theft or cost abuse.",
+      "poc": "Static analysis only. The key is shown as `AKIA...AB`; no request was made to AWS (never verify secrets against live services).",
+      "fix": "Rotate the key in IAM first, then remove it from the working tree and purge history:\n\n```bash\ngit filter-repo --path config/services.php --invert-paths  # or BFG\n```\n\nMove the value to a secret manager/environment variable and add gitleaks to CI.",
+      "regression_test": "gitleaks pre-commit hook and CI job; test that `config/services.php` reads `getenv('AWS_ACCESS_KEY_ID')`.",
+      "references": ["CWE-798: https://cwe.mitre.org/data/definitions/798.html"]
+    }
+  ]
+}

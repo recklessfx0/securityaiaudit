@@ -1,0 +1,85 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "security-audit findings.json",
+  "$comment": "Contract between the auditor and audit.py. REPORT.md and findings/F-###.md are generated from this file; edit the JSON, not the generated Markdown. `audit.py validate` enforces this schema plus evidence checks.",
+  "type": "object",
+  "required": ["schema", "meta", "findings"],
+  "properties": {
+    "schema": {"type": "string", "const": "security-audit-findings/2"},
+    "meta": {
+      "type": "object",
+      "required": ["project", "date", "mode", "commit"],
+      "properties": {
+        "project": {"type": "string", "minLength": 1},
+        "date": {"type": "string", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"},
+        "mode": {"enum": ["triage", "standard", "deep", "diff", "llm", "config"]},
+        "commit": {"type": "string"},
+        "target": {"type": "string"},
+        "auditor": {"type": "string"},
+        "model": {"type": "string"},
+        "tools": {"type": "array", "items": {"type": "string"}},
+        "dynamic": {"type": "string"},
+        "language": {"type": "string"},
+        "status": {"enum": ["draft", "final"]},
+        "scope": {"type": "array", "items": {"type": "string"}},
+        "out_of_scope": {"type": "array", "items": {"type": "string"}},
+        "executive_summary": {"type": "string"},
+        "positive_observations": {"type": "array"},
+        "compliance": {"type": "array"},
+        "residual_risk": {"type": "string"},
+        "standards": {"type": "object"}
+      }
+    },
+    "findings": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["id", "title", "priority", "status", "cwe", "owasp_top10_2025", "locations", "trace", "impact", "fix"],
+        "properties": {
+          "id": {"type": "string", "pattern": "^F-[0-9]{3}$"},
+          "title": {"type": "string", "minLength": 5},
+          "summary": {"type": "string"},
+          "priority": {"enum": ["P0", "P1", "P2", "P3", "Info"]},
+          "status": {"enum": ["Confirmed", "Probable", "Possible"]},
+          "confidence": {"enum": ["High", "Medium", "Low"]},
+          "cvss4": {
+            "type": "object",
+            "properties": {
+              "vector": {"type": "string", "pattern": "^CVSS:4\\.0/"},
+              "score": {"type": "number", "minimum": 0, "maximum": 10}
+            }
+          },
+          "cwe": {"type": "array", "minItems": 1, "items": {"type": "string", "pattern": "^CWE-[0-9]+$"}},
+          "owasp_top10_2025": {"type": "array", "items": {"type": "string", "pattern": "^A(0[1-9]|10)$"}},
+          "asvs": {"type": "array", "items": {"type": "string"}},
+          "extra_ids": {"type": "array", "items": {"type": "string"}},
+          "component": {"type": "string"},
+          "exposure": {"type": "string"},
+          "locations": {
+            "type": "array",
+            "minItems": 1,
+            "items": {
+              "type": "object",
+              "required": ["file"],
+              "properties": {
+                "file": {"type": "string", "minLength": 1},
+                "line": {"type": "integer", "minimum": 1},
+                "symbol": {"type": "string"}
+              }
+            }
+          },
+          "trace": {"type": "array", "minItems": 1, "items": {"type": "string"}},
+          "preconditions": {"type": "string"},
+          "tool_evidence": {"type": "string"},
+          "refutation_attempted": {"type": "string"},
+          "impact": {"type": "string"},
+          "poc": {"type": "string"},
+          "fix": {"type": "string"},
+          "regression_test": {"type": "string"},
+          "references": {"type": "array", "items": {"type": "string"}},
+          "tags": {"type": "array", "items": {"type": "string"}}
+        }
+      }
+    }
+  }
+}

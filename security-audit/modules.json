@@ -1,0 +1,1211 @@
+{
+  "schema": 1,
+  "description": "Machine-readable module index. audit.py reads this to decide which Markdown modules an agent must load for a given target. Keep it in sync with the files on disk: check-pack.py enforces that every module is referenced and every referenced path exists.",
+  "always": [
+    {
+      "path": "00-methodology.md",
+      "why": "rules of engagement and evidence standard (read first, overrides everything)"
+    },
+    {
+      "path": "01-recon-inventory.md",
+      "why": "entry points, trust boundaries, assets and the coverage ledger"
+    }
+  ],
+  "finish": [
+    {
+      "path": "02-threat-model.md",
+      "why": "STRIDE pass on the top 3 assets"
+    },
+    {
+      "path": "04-asvs5-checklist.md",
+      "why": "ASVS 5.0 L2 verification matrix for the coverage ledger"
+    },
+    {
+      "path": "14-logging-resilience.md",
+      "why": "logging, error handling, fail-secure and resilience checks"
+    }
+  ],
+  "languages": [
+    {
+      "id": "php",
+      "path": "languages/php.md",
+      "label": "PHP",
+      "ext_any": [
+        "php",
+        "phtml",
+        "inc",
+        "php3",
+        "php4",
+        "php5",
+        "phps"
+      ],
+      "files_any": [
+        "composer.json"
+      ]
+    },
+    {
+      "id": "javascript-typescript",
+      "path": "languages/javascript-typescript.md",
+      "label": "JavaScript / TypeScript",
+      "ext_any": [
+        "js",
+        "jsx",
+        "ts",
+        "tsx",
+        "mjs",
+        "cjs",
+        "vue",
+        "svelte",
+        "astro"
+      ],
+      "files_any": [
+        "package.json",
+        "tsconfig.json",
+        "deno.json"
+      ]
+    },
+    {
+      "id": "python",
+      "path": "languages/python.md",
+      "label": "Python",
+      "ext_any": [
+        "py",
+        "pyw",
+        "pyi"
+      ],
+      "files_any": [
+        "requirements.txt",
+        "requirements-dev.txt",
+        "pyproject.toml",
+        "Pipfile",
+        "setup.py",
+        "setup.cfg",
+        "poetry.lock"
+      ]
+    },
+    {
+      "id": "java-kotlin",
+      "path": "languages/java-kotlin.md",
+      "label": "Java / Kotlin",
+      "ext_any": [
+        "java",
+        "kt",
+        "kts",
+        "jsp"
+      ],
+      "files_any": [
+        "pom.xml",
+        "build.gradle",
+        "build.gradle.kts",
+        "settings.gradle",
+        "settings.gradle.kts"
+      ]
+    },
+    {
+      "id": "csharp-dotnet",
+      "path": "languages/csharp-dotnet.md",
+      "label": "C# / .NET",
+      "ext_any": [
+        "cs",
+        "cshtml",
+        "razor",
+        "vb"
+      ],
+      "files_any": [
+        "*.csproj",
+        "*.sln",
+        "global.json",
+        "Directory.Build.props"
+      ]
+    },
+    {
+      "id": "go",
+      "path": "languages/go.md",
+      "label": "Go",
+      "ext_any": [
+        "go"
+      ],
+      "files_any": [
+        "go.mod",
+        "go.sum"
+      ]
+    },
+    {
+      "id": "ruby-rails",
+      "path": "languages/ruby-rails.md",
+      "label": "Ruby / Rails",
+      "ext_any": [
+        "rb",
+        "erb",
+        "rake",
+        "haml",
+        "slim"
+      ],
+      "files_any": [
+        "Gemfile",
+        "Gemfile.lock",
+        "Rakefile",
+        "config.ru"
+      ]
+    },
+    {
+      "id": "rust",
+      "path": "languages/rust.md",
+      "label": "Rust",
+      "ext_any": [
+        "rs"
+      ],
+      "files_any": [
+        "Cargo.toml",
+        "Cargo.lock"
+      ]
+    },
+    {
+      "id": "c-cpp",
+      "path": "languages/c-cpp.md",
+      "label": "C / C++",
+      "ext_any": [
+        "c",
+        "h",
+        "cc",
+        "cpp",
+        "cxx",
+        "hpp",
+        "hxx",
+        "hh"
+      ],
+      "files_any": [
+        "CMakeLists.txt",
+        "Makefile",
+        "meson.build",
+        "configure.ac"
+      ],
+      "exclude_if": [
+        "enforcescript-arma-reforger"
+      ]
+    },
+    {
+      "id": "shell-bash",
+      "path": "languages/shell-bash.md",
+      "label": "Shell / PowerShell",
+      "ext_any": [
+        "sh",
+        "bash",
+        "zsh",
+        "ps1",
+        "psm1",
+        "bat",
+        "cmd"
+      ],
+      "files_any": [
+        "*.sh",
+        "*.ps1",
+        "*.bash"
+      ]
+    },
+    {
+      "id": "sql-databases",
+      "path": "languages/sql-databases.md",
+      "label": "SQL / databases",
+      "ext_any": [
+        "sql",
+        "ddl",
+        "dml"
+      ],
+      "files_any": [
+        "schema.sql",
+        "*.sqlite",
+        "*.db"
+      ],
+      "dirs_any": [
+        "migrations",
+        "migration",
+        "db/migrate"
+      ]
+    },
+    {
+      "id": "enforcescript-arma-reforger",
+      "path": "languages/enforcescript-arma-reforger.md",
+      "label": "EnforceScript / Enfusion",
+      "ext_any": [
+        "c"
+      ],
+      "dirs_any": [
+        "Scripts",
+        "scripts",
+        "addons"
+      ],
+      "files_any": [
+        "*.gproj",
+        "addon.gproj"
+      ],
+      "match_any": [
+        {
+          "ext_any": [
+            "c"
+          ],
+          "dirs_any": [
+            "Scripts",
+            "scripts"
+          ]
+        },
+        {
+          "files_any": [
+            "*.gproj",
+            "addon.gproj"
+          ]
+        }
+      ]
+    }
+  ],
+  "frameworks": [
+    {
+      "id": "laravel",
+      "path": "frameworks/laravel.md",
+      "label": "Laravel",
+      "confidence": "high",
+      "match": {
+        "all": [
+          {
+            "ext_any": [
+              "php"
+            ]
+          },
+          {
+            "any": [
+              {
+                "files_any": [
+                  "artisan"
+                ]
+              },
+              {
+                "contains": [
+                  {
+                    "file": "composer.json",
+                    "patterns": [
+                      "laravel/framework"
+                    ]
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "wordpress-woocommerce",
+      "path": "frameworks/wordpress-woocommerce.md",
+      "label": "WordPress / WooCommerce",
+      "confidence": "high",
+      "match": {
+        "all": [
+          {
+            "ext_any": [
+              "php"
+            ]
+          },
+          {
+            "any": [
+              {
+                "files_any": [
+                  "wp-config.php",
+                  "wp-settings.php",
+                  "wp-load.php"
+                ]
+              },
+              {
+                "dirs_any": [
+                  "wp-content",
+                  "wp-includes",
+                  "wp-admin"
+                ]
+              },
+              {
+                "contains": [
+                  {
+                    "file": "composer.json",
+                    "patterns": [
+                      "wordpress",
+                      "woocommerce"
+                    ]
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "question2answer-cms",
+      "path": "frameworks/question2answer-cms.md",
+      "label": "Question2Answer / PHP CMS",
+      "confidence": "high",
+      "match": {
+        "any": [
+          {
+            "files_any": [
+              "qa-config.php",
+              "qa-index.php",
+              "qa-include/qa-base.php"
+            ]
+          },
+          {
+            "dirs_any": [
+              "qa-include",
+              "qa-plugin",
+              "qa-theme"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "custom-php-mvc",
+      "path": "frameworks/custom-php-mvc.md",
+      "label": "Custom PHP MVC",
+      "confidence": "possible",
+      "match": {
+        "all": [
+          {
+            "ext_any": [
+              "php"
+            ]
+          },
+          {
+            "any": [
+              {
+                "dirs_any": [
+                  "app/Controllers",
+                  "app/controllers",
+                  "app/Core",
+                  "app/core",
+                  "core",
+                  "application/controllers"
+                ]
+              },
+              {
+                "contains": [
+                  {
+                    "file": "index.php",
+                    "patterns": [
+                      "spl_autoload_register",
+                      "class Router",
+                      "extends Controller"
+                    ]
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "exclude_if": [
+        "laravel",
+        "wordpress-woocommerce",
+        "question2answer-cms"
+      ]
+    },
+    {
+      "id": "django-flask-fastapi",
+      "path": "frameworks/django-flask-fastapi.md",
+      "label": "Django / Flask / FastAPI",
+      "confidence": "high",
+      "match": {
+        "all": [
+          {
+            "ext_any": [
+              "py"
+            ]
+          },
+          {
+            "any": [
+              {
+                "files_any": [
+                  "manage.py",
+                  "wsgi.py",
+                  "asgi.py"
+                ]
+              },
+              {
+                "contains": [
+                  {
+                    "file": "requirements.txt",
+                    "patterns": [
+                      "django",
+                      "flask",
+                      "fastapi",
+                      "djangorestframework"
+                    ]
+                  }
+                ]
+              },
+              {
+                "contains": [
+                  {
+                    "file": "requirements-dev.txt",
+                    "patterns": [
+                      "django",
+                      "flask",
+                      "fastapi"
+                    ]
+                  }
+                ]
+              },
+              {
+                "contains": [
+                  {
+                    "file": "pyproject.toml",
+                    "patterns": [
+                      "django",
+                      "flask",
+                      "fastapi"
+                    ]
+                  }
+                ]
+              },
+              {
+                "contains": [
+                  {
+                    "file": "Pipfile",
+                    "patterns": [
+                      "django",
+                      "flask",
+                      "fastapi"
+                    ]
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "nextjs-express-node",
+      "path": "frameworks/nextjs-express-node.md",
+      "label": "Next.js / Express / Fastify / NestJS",
+      "confidence": "high",
+      "match": {
+        "all": [
+          {
+            "ext_any": [
+              "js",
+              "jsx",
+              "ts",
+              "tsx",
+              "mjs",
+              "cjs"
+            ]
+          },
+          {
+            "any": [
+              {
+                "files_any": [
+                  "next.config.js",
+                  "next.config.mjs",
+                  "next.config.ts",
+                  "nest-cli.json"
+                ]
+              },
+              {
+                "dirs_any": [
+                  "pages/api",
+                  "app/api",
+                  "src/pages/api",
+                  "src/app/api"
+                ]
+              },
+              {
+                "contains": [
+                  {
+                    "file": "package.json",
+                    "patterns": [
+                      "\"next\"",
+                      "\"express\"",
+                      "\"fastify\"",
+                      "\"@nestjs/core\"",
+                      "\"koa\""
+                    ]
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "spring-boot",
+      "path": "frameworks/spring-boot.md",
+      "label": "Spring Boot",
+      "confidence": "high",
+      "match": {
+        "all": [
+          {
+            "ext_any": [
+              "java",
+              "kt"
+            ]
+          },
+          {
+            "any": [
+              {
+                "contains": [
+                  {
+                    "file": "pom.xml",
+                    "patterns": [
+                      "spring-boot",
+                      "org.springframework.boot"
+                    ]
+                  }
+                ]
+              },
+              {
+                "contains": [
+                  {
+                    "file": "build.gradle",
+                    "patterns": [
+                      "spring-boot",
+                      "org.springframework.boot"
+                    ]
+                  }
+                ]
+              },
+              {
+                "contains": [
+                  {
+                    "file": "build.gradle.kts",
+                    "patterns": [
+                      "spring-boot",
+                      "org.springframework.boot"
+                    ]
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "discord-bots",
+      "path": "frameworks/discord-bots.md",
+      "label": "Discord bots",
+      "confidence": "possible",
+      "match": {
+        "any": [
+          {
+            "contains": [
+              {
+                "file": "package.json",
+                "patterns": [
+                  "discord.js",
+                  "\"discord\""
+                ]
+              }
+            ]
+          },
+          {
+            "contains": [
+              {
+                "file": "requirements.txt",
+                "patterns": [
+                  "discord",
+                  "py-cord",
+                  "nextcord"
+                ]
+              }
+            ]
+          },
+          {
+            "contains": [
+              {
+                "file": "pyproject.toml",
+                "patterns": [
+                  "discord",
+                  "py-cord",
+                  "nextcord"
+                ]
+              }
+            ]
+          },
+          {
+            "files_any": [
+              "bot.py",
+              "bot.js",
+              "bot.ts"
+            ],
+            "contains": [
+              {
+                "file": "bot.py",
+                "patterns": [
+                  "discord"
+                ]
+              }
+            ]
+          },
+          {
+            "files_any": [
+              "bot.js",
+              "bot.ts"
+            ]
+          }
+        ]
+      }
+    }
+  ],
+  "rules": [
+    {
+      "id": "web-baseline",
+      "why": "web app / HTTP API baseline (Top 10:2025 + ASVS + authn/authz + injection)",
+      "load": [
+        "03-owasp-top10-2025.md",
+        "04-asvs5-checklist.md",
+        "06-authn-authz-session.md",
+        "07-injection-and-input.md"
+      ],
+      "match": {
+        "any": [
+          {
+            "ext_any": [
+              "php",
+              "js",
+              "jsx",
+              "ts",
+              "tsx",
+              "py",
+              "rb",
+              "java",
+              "kt",
+              "cs",
+              "go",
+              "rs",
+              "vue",
+              "svelte",
+              "astro"
+            ]
+          },
+          {
+            "files_any": [
+              "composer.json",
+              "package.json",
+              "requirements.txt",
+              "pyproject.toml",
+              "Gemfile",
+              "pom.xml",
+              "go.mod",
+              "Cargo.toml",
+              "*.csproj"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "api",
+      "why": "HTTP/GraphQL API surface detected",
+      "load": [
+        "05-api-security.md"
+      ],
+      "match": {
+        "any": [
+          {
+            "files_any": [
+              "openapi.yaml",
+              "openapi.yml",
+              "openapi.json",
+              "swagger.yaml",
+              "swagger.yml",
+              "swagger.json",
+              "schema.graphql",
+              "*.graphql"
+            ]
+          },
+          {
+            "dirs_any": [
+              "routes/api",
+              "api",
+              "src/api",
+              "app/api",
+              "graphql",
+              "resolvers"
+            ]
+          },
+          {
+            "contains": [
+              {
+                "file": "package.json",
+                "patterns": [
+                  "\"express\"",
+                  "\"fastify\"",
+                  "\"@nestjs/core\"",
+                  "\"koa\"",
+                  "\"apollo-server\""
+                ]
+              }
+            ]
+          },
+          {
+            "contains": [
+              {
+                "file": "requirements.txt",
+                "patterns": [
+                  "fastapi",
+                  "flask",
+                  "django",
+                  "djangorestframework"
+                ]
+              }
+            ]
+          },
+          {
+            "contains": [
+              {
+                "file": "pom.xml",
+                "patterns": [
+                  "spring-boot-starter-web",
+                  "spring-boot-starter-webflux"
+                ]
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "crypto-secrets",
+      "why": "auth, tokens, passwords or secret material detected",
+      "load": [
+        "08-crypto-secrets.md"
+      ],
+      "match": {
+        "any": [
+          {
+            "files_any": [
+              ".env",
+              ".env.*",
+              "*.pem",
+              "*.key",
+              "*.p12",
+              "*.pfx",
+              "id_rsa",
+              "id_ed25519"
+            ]
+          },
+          {
+            "dirs_any": [
+              "auth",
+              "security",
+              "crypto",
+              "secrets"
+            ]
+          },
+          {
+            "contains": [
+              {
+                "file": "package.json",
+                "patterns": [
+                  "jsonwebtoken",
+                  "bcrypt",
+                  "passport",
+                  "jose",
+                  "argon2",
+                  "crypto-js"
+                ]
+              }
+            ]
+          },
+          {
+            "contains": [
+              {
+                "file": "composer.json",
+                "patterns": [
+                  "firebase/php-jwt",
+                  "defuse/php-encryption",
+                  "paragonie",
+                  "symfony/security"
+                ]
+              }
+            ]
+          },
+          {
+            "contains": [
+              {
+                "file": "requirements.txt",
+                "patterns": [
+                  "pyjwt",
+                  "bcrypt",
+                  "passlib",
+                  "authlib",
+                  "cryptography",
+                  "itsdangerous"
+                ]
+              }
+            ]
+          },
+          {
+            "contains": [
+              {
+                "file": "pyproject.toml",
+                "patterns": [
+                  "pyjwt",
+                  "bcrypt",
+                  "passlib",
+                  "authlib",
+                  "cryptography"
+                ]
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "supply-chain",
+      "why": "dependencies, lockfiles, CI or container build detected",
+      "load": [
+        "09-supply-chain-cicd.md"
+      ],
+      "match": {
+        "any": [
+          {
+            "files_any": [
+              "package-lock.json",
+              "yarn.lock",
+              "pnpm-lock.yaml",
+              "bun.lockb",
+              "composer.lock",
+              "poetry.lock",
+              "Pipfile.lock",
+              "requirements.txt",
+              "go.sum",
+              "Cargo.lock",
+              "Gemfile.lock",
+              "packages.lock.json",
+              "*.csproj",
+              "pom.xml",
+              "composer.json",
+              "package.json",
+              "pyproject.toml",
+              "go.mod",
+              "Cargo.toml",
+              "Gemfile"
+            ]
+          },
+          {
+            "files_any": [
+              "Dockerfile",
+              "Dockerfile.*",
+              "docker-compose.yml",
+              "docker-compose.yaml",
+              "compose.yml",
+              "compose.yaml"
+            ]
+          },
+          {
+            "dirs_any": [
+              ".github/workflows",
+              ".gitlab",
+              ".circleci"
+            ]
+          },
+          {
+            "files_any": [
+              ".gitlab-ci.yml",
+              "Jenkinsfile",
+              "azure-pipelines.yml",
+              "bitbucket-pipelines.yml",
+              "cloudbuild.yaml"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "infra",
+      "why": "server, proxy, container or cloud configuration detected",
+      "load": [
+        "10-infra-server-cloud.md"
+      ],
+      "match": {
+        "any": [
+          {
+            "files_any": [
+              "Dockerfile",
+              "Dockerfile.*",
+              "docker-compose.yml",
+              "docker-compose.yaml",
+              "nginx.conf",
+              "httpd.conf",
+              "apache2.conf",
+              ".htaccess",
+              "*.tf",
+              "*.tfvars",
+              "Caddyfile",
+              "Procfile"
+            ]
+          },
+          {
+            "files_any": [
+              "k8s/*.yaml",
+              "k8s/*.yml",
+              "deploy/*.yaml",
+              "deploy/*.yml",
+              "helm/*.yaml",
+              "charts/*.yaml"
+            ]
+          },
+          {
+            "dirs_any": [
+              "deploy",
+              "infra",
+              "ops",
+              "k8s",
+              "helm",
+              "charts",
+              "terraform",
+              "ansible"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "llm",
+      "why": "LLM / RAG / agent feature detected",
+      "load": [
+        "11-llm-ai-agents.md"
+      ],
+      "match": {
+        "any": [
+          {
+            "contains": [
+              {
+                "file": "package.json",
+                "patterns": [
+                  "openai",
+                  "anthropic",
+                  "@ai-sdk",
+                  "langchain",
+                  "llamaindex",
+                  "cohere",
+                  "mistral",
+                  "ollama",
+                  "groq"
+                ]
+              }
+            ]
+          },
+          {
+            "contains": [
+              {
+                "file": "requirements.txt",
+                "patterns": [
+                  "openai",
+                  "anthropic",
+                  "langchain",
+                  "llama-index",
+                  "llama_index",
+                  "cohere",
+                  "mistralai",
+                  "ollama",
+                  "google-generativeai",
+                  "transformers",
+                  "pyautogen",
+                  "crewai"
+                ]
+              }
+            ]
+          },
+          {
+            "contains": [
+              {
+                "file": "pyproject.toml",
+                "patterns": [
+                  "openai",
+                  "anthropic",
+                  "langchain",
+                  "llama-index",
+                  "llama_index",
+                  "cohere",
+                  "mistralai",
+                  "ollama",
+                  "google-generativeai"
+                ]
+              }
+            ]
+          },
+          {
+            "dirs_any": [
+              "prompts",
+              "llm",
+              "agents",
+              "rag",
+              "ai"
+            ]
+          },
+          {
+            "files_any": [
+              "prompt*.md",
+              "prompt*.txt",
+              "*.prompt",
+              "system-prompt*"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "business-logic",
+      "why": "money, credits, orders, coupons or quota flows detected",
+      "load": [
+        "13-business-logic-abuse.md"
+      ],
+      "match": {
+        "any": [
+          {
+            "dirs_any": [
+              "cart",
+              "checkout",
+              "orders",
+              "order",
+              "payments",
+              "payment",
+              "billing",
+              "wallet",
+              "credits",
+              "coupons",
+              "coupon",
+              "marketplace",
+              "subscriptions",
+              "subscription",
+              "pricing"
+            ]
+          },
+          {
+            "files_any": [
+              "*cart*",
+              "*checkout*",
+              "*payment*",
+              "*order*",
+              "*coupon*",
+              "*wallet*",
+              "*credit*",
+              "*invoice*",
+              "*subscription*"
+            ]
+          },
+          {
+            "contains": [
+              {
+                "file": "composer.json",
+                "patterns": [
+                  "stripe",
+                  "paypal",
+                  "braintree",
+                  "woocommerce",
+                  "laravel/cashier"
+                ]
+              }
+            ]
+          },
+          {
+            "contains": [
+              {
+                "file": "package.json",
+                "patterns": [
+                  "\"stripe\"",
+                  "\"@paypal",
+                  "\"braintree\"",
+                  "\"@shopify"
+                ]
+              }
+            ]
+          },
+          {
+            "contains": [
+              {
+                "file": "requirements.txt",
+                "patterns": [
+                  "stripe",
+                  "paypalrestsdk",
+                  "braintree"
+                ]
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "privacy",
+      "why": "user/account/payment data likely (EU/GDPR lens)",
+      "load": [
+        "15-privacy-compliance.md"
+      ],
+      "match": {
+        "any": [
+          {
+            "dirs_any": [
+              "users",
+              "accounts",
+              "customers",
+              "profiles",
+              "personal-data",
+              "gdpr"
+            ]
+          },
+          {
+            "files_any": [
+              "privacy*",
+              "gdpr*",
+              "dpa*",
+              "*user*",
+              "*account*",
+              "*profile*",
+              "*customer*"
+            ]
+          },
+          {
+            "contains": [
+              {
+                "file": "requirements.txt",
+                "patterns": [
+                  "stripe",
+                  "django-allauth",
+                  "flask-login"
+                ]
+              }
+            ]
+          },
+          {
+            "contains": [
+              {
+                "file": "package.json",
+                "patterns": [
+                  "passport",
+                  "next-auth",
+                  "@auth/",
+                  "firebase"
+                ]
+              }
+            ]
+          }
+        ]
+      }
+    }
+  ],
+  "notes": [
+    "A rule matches when every present facet matches: ext_any (any file with one of these extensions), files_any (any path/basename glob), dirs_any (any directory glob), contains (each file glob contains at least one pattern; patterns are regular expressions, case-insensitive), and the nested any/all conditions.",
+    "exclude_if drops a detection when another id already matched; it prevents custom-php-mvc from firing on Laravel/WordPress.",
+    "Keep this file the single source of truth for dispatch; SKILL.md explains the semantics for humans."
+  ],
+  "conditional": [
+    {
+      "path": "12-dynamic-testing-wstg.md",
+      "why": "load only when the user names an authorised live URL/environment and a testing window"
+    }
+  ]
+}

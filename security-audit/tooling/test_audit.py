@@ -1,0 +1,316 @@
+#!/usr/bin/env python3
+"""Tests for audit.py (stdlib unittest; run with any Python 3.8+).
+
+Usage: python3 security-audit/tooling/test_audit.py [-v]
+
+They build a tiny Laravel-shaped project in a temporary directory, then exercise the same CLI an agent uses:
+modules -> init -> new-finding -> validate -> render -> status -> scan -> diff. No network, no external tools.
+"""
+import json
+import os
+import shutil
+import stat
+import subprocess
+import sys
+import unittest
+import uuid
+from pathlib import Path
+
+sys.dont_write_bytecode = True
+
+HERE = Path(__file__).resolve().parent
+AUDIT = HERE / "audit.py"
+
+
+def write(path: Path, text: str) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text, encoding="utf-8", newline="\n")
+
+
+class AuditCliTest(unittest.TestCase):
+    def setUp(self):
+        # Use the workspace, not the OS temp dir: Windows sandboxes block writes there.
+        # Plain mkdir (not tempfile.mkdtemp) keeps the inherited ACL writable under the sandbox.
+        self.root = HERE / ("audit-test-" + uuid.uuid4().hex)
+        self.root.mkdir()
+        self.proj = self.root / "shop"
+        write(self.proj / "composer.json", json.dumps({
+            "require": {"php": "^8.2", "laravel/framework": "^11.0"},
+            "autoload": {"psr-4": {"App\\": "app/"}},
+        }, indent=2))
+        write(self.proj / "artisan", "#!/usr/bin/env php\n<?php\n")
+        write(self.proj / "public" / "index.php", "<?php\nrequire __DIR__.'/../vendor/autoload.php';\n")
+        write(self.proj / "routes" / "web.php",
+              "<?php\nuse Illuminate\\Support\\Facades\\Route;\nRoute::get('/users/{id}', [UserController::class, 'show']);\n")
+        write(self.proj / "app" / "Http" / "Controllers" / "UserController.php", """<?php
+class UserController {
+    public function show($request) {
+        $id = $_GET['id'];
+        $db->query("SELECT * FROM users WHERE id = $id");
+    }
+}
+""")
+        write(self.proj / ".env", "APP_NAME=shop\nAPP_KEY=base64:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=\nDB_PASSWORD=not-a-real-password\n")
+        write(self.proj / "Dockerfile", "FROM php:8.2-apache\n")
+        write(self.proj / ".github" / "workflows" / "ci.yml", "name: ci\non: [push]\njobs: {}\n")
+        write(self.proj / "config" / "keys.php", "<?php\n$key = 'AKIAABCDEFGHIJKLMNOP';\n")
+
+    def tearDown(self):
+        # git objects are read-only on Windows; clear that before deleting the sandbox.
+        try:
+            for p in self.root.rglob("*"):
+                try:
+                    os.chmod(p, stat.S_IWRITE)
+                except OSError:
+                    pass
+        except OSError:
+            pass
+        shutil.rmtree(self.root, ignore_errors=True)
+
+    def run_cli(self, *args, expect=0, cwd=None):
+        env = dict(os.environ)
+        env["PYTHONIOENCODING"] = "utf-8"
+        p = subprocess.run([sys.executable, str(AUDIT)] + [str(a) for a in args],
+                           cwd=str(cwd or self.proj), capture_output=True, text=True, env=env, timeout=120)
+        if expect is not None:
+            self.assertEqual(p.returncode, expect, "command failed: %s\nstdout:\n%s\nstderr:\n%s" %
+                             (" ".join(str(a) for a in args), p.stdout, p.stderr))
+        return p
+
+    def init(self):
+        return self.run_cli("init", ".", "--mode", "standard")
+
+    def add_finding(self, *extra):
+        args = ["new-finding", ".", "--title", "SQL injection in user lookup", "--priority", "P1",
+                "--status", "Probable", "--cwe", "CWE-89", "--owasp", "A05",
+                "--file", "app/Http/Controllers/UserController.php", "--line", "5",
+                "--trace", "UserController.php:4 - $_GET[id] enters",
+                "--trace", "UserController.php:5 - interpolated into the query",
+                "--refutation", "checked casts, middleware and prepared statements; none apply",
+                "--impact", "an attacker can read or modify any user row",
+                "--fix", "use a bound parameter"]
+        args += list(extra)
+        return self.run_cli(*args)
+
+    def load_findings(self):
+        return json.loads((self.proj / "security-audit-report" / "findings.json").read_text(encoding="utf-8"))
+
+    def test_modules_detects_stack_and_loads_only_needed_modules(self):
+        p = self.run_cli("modules", ".", "--json")
+        data = json.loads(p.stdout)
+        paths = {m["path"] for m in data["modules"]}
+        self.assertIn("languages/php.md", paths)
+        self.assertIn("frameworks/laravel.md", paths)
+        self.assertIn("07-injection-and-input.md", paths)
+        self.assertIn("09-supply-chain-cicd.md", paths)
+        self.assertIn("10-infra-server-cloud.md", paths)
+        self.assertIn("05-api-security.md", paths)
+        self.assertNotIn("languages/ruby-rails.md", paths)
+        for m in data["modules"]:
+            self.assertTrue(Path(m["abs"]).is_file(), m["abs"])
+
+    def test_init_is_idempotent_and_preserves_findings(self):
+        self.init()
+        report = self.proj / "security-audit-report"
+        for name in ["findings.json", "inventory.json", "inventory.md", "coverage.md", "REPORT.md",
+                     "threat-model.md", ".audit-state.json", "raw", "findings"]:
+            self.assertTrue((report / name).exists(), name)
+        self.add_finding()
+        self.init()  # must not delete the recorded work
+        self.assertEqual(len(self.load_findings()["findings"]), 1)
+
+    def test_init_refuses_to_overwrite_invalid_findings_json(self):
+        report = self.proj / "security-audit-report"
+        report.mkdir()
+        bad = report / "findings.json"
+        bad.write_text("{ not json", encoding="utf-8")
+        p = self.run_cli("init", ".", expect=1)
+        self.assertIn("not valid JSON", p.stderr)
+        self.assertEqual(bad.read_text(encoding="utf-8"), "{ not json")
+
+    def test_new_finding_ids_and_rendered_markdown(self):
+        self.init()
+        self.add_finding()
+        p = self.run_cli("new-finding", ".", "--title", "Open redirect", "--priority", "P2",
+                         "--cwe", "CWE-601", "--file", "routes/web.php", "--line", "2",
+                         "--trace", "routes/web.php:2 - next parameter", "--impact", "phishing",
+                         "--fix", "allowlist the target")
+        self.assertIn("F-002", p.stdout)
+        data = self.load_findings()
+        self.assertEqual([f["id"] for f in data["findings"]], ["F-001", "F-002"])
+        md = (self.proj / "security-audit-report" / "findings" / "F-001.md").read_text(encoding="utf-8")
+        self.assertIn("Source → sink trace", md)
+        self.assertIn("UserController.php:5", md)
+
+    def test_validate_passes_good_finding_and_render_updates_report(self):
+        self.init()
+        self.add_finding()
+        p = self.run_cli("validate", ".")
+        self.assertIn("PASS", p.stdout)
+        self.run_cli("render", ".")
+        report = (self.proj / "security-audit-report" / "REPORT.md").read_text(encoding="utf-8")
+        self.assertIn("SQL injection in user lookup", report)
+        self.assertIn("F-001", report)
+        # after render, the staleness warning must be gone
+        p = self.run_cli("validate", ".", "--json")
+        data = json.loads(p.stdout)
+        self.assertFalse(any("older than findings.json" in w for w in data["warnings"]))
+
+    def test_validate_rejects_bad_line_and_missing_trace(self):
+        self.init()
+        self.add_finding()
+        fp = self.proj / "security-audit-report" / "findings.json"
+        data = self.load_findings()
+        data["findings"][0]["locations"][0]["line"] = 999
+        fp.write_text(json.dumps(data), encoding="utf-8")
+        p = self.run_cli("validate", ".", expect=1)
+        self.assertIn("out of range", p.stdout)
+        data = self.load_findings()
+        data["findings"][0]["locations"][0]["line"] = 5
+        del data["findings"][0]["trace"]
+        fp.write_text(json.dumps(data), encoding="utf-8")
+        p = self.run_cli("validate", ".", expect=1)
+        self.assertIn("trace", p.stdout)
+
+    def test_validate_rejects_non_object_findings_file(self):
+        report = self.proj / "security-audit-report"
+        report.mkdir()
+        (report / "findings.json").write_text("[]", encoding="utf-8")
+        p = self.run_cli("validate", ".", expect=1)
+        self.assertIn("top level", p.stdout)
+
+    def test_validate_rejects_unredacted_secret_and_traversal(self):
+        self.init()
+        self.add_finding("--poc", "curl -H 'Authorization: AKIAABCDEFGHIJKLMNOP'")
+        p = self.run_cli("validate", ".", expect=1)
+        self.assertIn("unredacted", p.stdout)
+        data = self.load_findings()
+        data["findings"][0]["poc"] = "static analysis only"
+        data["findings"][0]["locations"][0]["file"] = "../outside.php"
+        (self.proj / "security-audit-report" / "findings.json").write_text(json.dumps(data), encoding="utf-8")
+        p = self.run_cli("validate", ".", expect=1)
+        self.assertIn("outside the target", p.stdout)
+
+    def test_validate_rejects_duplicate_ids(self):
+        self.init()
+        self.add_finding()
+        data = self.load_findings()
+        data["findings"].append(dict(data["findings"][0]))
+        (self.proj / "security-audit-report" / "findings.json").write_text(json.dumps(data), encoding="utf-8")
+        p = self.run_cli("validate", ".", expect=1)
+        self.assertIn("duplicate finding id", p.stdout)
+
+    def test_native_scan_redacts_secrets_and_writes_ledger(self):
+        self.init()
+        self.run_cli("scan", ".", "--native-only", "--offline")
+        raw = self.proj / "security-audit-report" / "raw"
+        for name in ["_tools.tsv", "_scan.json", "grep-secret-patterns.txt", "grep-dangerous-sinks.txt", "inventory.txt"]:
+            self.assertTrue((raw / name).exists(), name)
+        secrets = (raw / "grep-secret-patterns.txt").read_text(encoding="utf-8")
+        self.assertNotIn("AKIAABCDEFGHIJKLMNOP", secrets)
+        self.assertIn("AKIA...OP", secrets)
+        scan = json.loads((raw / "_scan.json").read_text(encoding="utf-8"))
+        self.assertGreater(scan["files"], 0)
+
+    def test_scan_updates_coverage_tool_table(self):
+        self.init()
+        self.run_cli("scan", ".", "--native-only", "--offline", "--update-coverage")
+        coverage = (self.proj / "security-audit-report" / "coverage.md").read_text(encoding="utf-8")
+        self.assertIn("native-grep", coverage)
+
+    def test_status_json_has_next_steps(self):
+        self.run_cli("status", ".", "--json", expect=0)  # not initialised is still a valid answer
+        self.init()
+        p = self.run_cli("status", ".", "--json")
+        data = json.loads(p.stdout)
+        self.assertTrue(data["initialised"])
+        self.assertIn("next", data)
+        self.assertEqual(data["findings"], 0)
+
+    def test_detect_write_creates_inventory(self):
+        self.run_cli("detect", ".", "--write")
+        report = self.proj / "security-audit-report"
+        self.assertTrue((report / "inventory.json").exists())
+        self.assertTrue((report / "inventory.md").exists())
+        inv = json.loads((report / "inventory.json").read_text(encoding="utf-8"))
+        self.assertTrue(any(x["id"] == "php" for x in inv["languages"]))
+        self.assertTrue(any(x["id"] == "laravel" for x in inv["frameworks"]))
+        self.assertTrue(inv["entrypoints"]["routes"])
+
+    def test_pack_and_agent_dirs_are_never_audited(self):
+        # An installed pack contains deliberately vulnerable eval files; .claude contains the skill itself.
+        write(self.proj / "security-audit" / "00-methodology.md", "# installed pack\n")
+        write(self.proj / "security-audit" / "evals" / "seeded" / "evil.php",
+              "<?php $db->query(\"SELECT * FROM t WHERE id = \" . $_GET['id']);\n")
+        write(self.proj / ".claude" / "skills" / "security-audit" / "SKILL.md",
+              "LLM prompt injection notes that must not be treated as project code\n")
+        self.init()
+        self.run_cli("scan", ".", "--native-only", "--offline")
+        raw = self.proj / "security-audit-report" / "raw"
+        for name in ["grep-dangerous-sinks.txt", "grep-secret-patterns.txt"]:
+            self.assertNotIn("evil.php", (raw / name).read_text(encoding="utf-8"))
+        inv = json.loads((self.proj / "security-audit-report" / "inventory.json").read_text(encoding="utf-8"))
+        self.assertFalse(any("security-audit/evals" in m["path"] for m in inv["modules"]))
+        self.assertFalse(any(x["id"] == "llm" for x in inv["rules"]))
+
+    def test_diff_scopes_to_changed_files(self):
+        if not shutil.which("git"):
+            self.skipTest("git not installed")
+        for cmd in (["git", "init", "-q"], ["git", "config", "user.email", "audit@example.invalid"],
+                    ["git", "config", "user.name", "Audit Test"], ["git", "add", "."], ["git", "commit", "-qm", "base"]):
+            subprocess.run(cmd, cwd=str(self.proj), check=True, capture_output=True)
+        self.init()
+        with open(self.proj / "app" / "Http" / "Controllers" / "UserController.php", "a", encoding="utf-8") as fh:
+            fh.write("\n// changed\n")
+        p = self.run_cli("diff", ".", "--base", "HEAD", "--json")
+        data = json.loads(p.stdout)
+        self.assertIn("app/Http/Controllers/UserController.php", data["files"])
+        self.assertTrue((self.proj / "security-audit-report" / "diff-scope.md").exists())
+
+    def test_schema_example_is_valid(self):
+        schema = json.loads((HERE.parent / "templates" / "findings.schema.json").read_text(encoding="utf-8"))
+        example = json.loads((HERE.parent / "templates" / "findings.example.json").read_text(encoding="utf-8"))
+        sys.path.insert(0, str(HERE))
+        try:
+            import audit
+            self.assertEqual(audit.validate_schema(example, schema), [])
+        finally:
+            sys.path.pop(0)
+
+    def test_raw_tool_output_is_redacted(self):
+        sys.path.insert(0, str(HERE))
+        try:
+            import audit
+            raw = self.root / "raw"
+            raw.mkdir()
+            target = raw / "tool.sarif"
+            target.write_text('{"match":"AKIAABCDEFGHIJKLMNOP"}', encoding="utf-8")
+            changed = audit.redact_raw_outputs(raw)
+            self.assertEqual(changed, 1)
+            self.assertNotIn("AKIAABCDEFGHIJKLMNOP", target.read_text(encoding="utf-8"))
+            self.assertIn("AKIA...OP", target.read_text(encoding="utf-8"))
+        finally:
+            sys.path.pop(0)
+
+    def test_scanner_findings_on_the_pack_are_filtered(self):
+        sys.path.insert(0, str(HERE))
+        try:
+            import audit
+            raw = self.root / "raw"
+            raw.mkdir()
+            report = raw / "gitleaks.json"
+            report.write_text(json.dumps([
+                {"File": "security-audit/evals/seeded/python/bot.py", "RuleID": "discord"},
+                {"File": "app/Http/Controllers/UserController.php", "RuleID": "php"},
+            ]), encoding="utf-8")
+            removed = audit.filter_gitleaks(report, ["security-audit", "security-audit-report"])
+            self.assertEqual(removed, 1)
+            kept = json.loads(report.read_text(encoding="utf-8"))
+            self.assertEqual([x["File"] for x in kept], ["app/Http/Controllers/UserController.php"])
+            self.assertTrue(audit.path_is_excluded("./.claude/skills/x", [".claude"]))
+        finally:
+            sys.path.pop(0)
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)

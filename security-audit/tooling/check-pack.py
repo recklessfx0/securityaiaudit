@@ -1,0 +1,215 @@
+#!/usr/bin/env python3
+"""Self-test for the security-audit pack (run after every edit to the pack).
+
+Usage: python3 security-audit/tooling/check-pack.py [pack_root]
+
+Checks: referenced modules exist; modules.json covers every module; README lists match the files; Semgrep
+rule ids are unique and the README count is right; the eval answer key points at real files; seeded files
+leak no hints; JSON parses and findings.example.json matches the schema; AGENTS.md == CLAUDE.md; shell and
+PowerShell scripts use LF; the Python toolkit compiles. Exit code 0 = all good.
+"""
+import json
+import os
+import re
+import sys
+
+sys.dont_write_bytecode = True
+
+HINT = re.compile(r"\b(SEEDED|TRAP|VULN\w*|NOT vulnerable|CWE-\d+|OWASP|LLM\d\d|injection|IDOR|XSS|SQLi)\b", re.I)
+REQUIRED_TEMPLATES = [
+    "report.md", "finding.md", "inventory.md", "threat-model.md", "coverage.md",
+    "findings.schema.json", "findings.example.json",
+]
+
+
+def main(argv):
+    root = os.path.abspath(argv[0]) if argv else os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+    pack = os.path.join(root, "security-audit")
+    errors, notes = [], []
+
+    def read(rel):
+        with open(os.path.join(root, rel), encoding="utf-8") as fh:
+            return fh.read()
+
+    def exists(rel):
+        return os.path.isfile(os.path.join(root, rel))
+
+    # 1. numbered modules referenced from the entry points exist
+    for doc in [".claude/skills/security-audit/SKILL.md", "README.md", "AGENTS.md", ".claude/commands/security-audit.md"]:
+        for ref in sorted(set(re.findall(r"\b(\d\d-[\w-]+\.md)\b", read(doc)))):
+            if not exists(f"security-audit/{ref}"):
+                errors.append(f"{doc} references missing module security-audit/{ref}")
+    numbered = sorted(f for f in os.listdir(pack) if re.match(r"\d\d-.*\.md$", f))
+    skill = read(".claude/skills/security-audit/SKILL.md")
+    for f in numbered:
+        if f not in skill:
+            errors.append(f"module {f} is never named in SKILL.md (the agent will not load it)")
+
+    # 2. modules.json exists, parses, points at real files, and covers every module
+    try:
+        index = json.loads(read("security-audit/modules.json"))
+    except (OSError, ValueError) as e:
+        errors.append(f"security-audit/modules.json: invalid or missing ({e})")
+        index = {}
+    if index:
+        if index.get("schema") != 1:
+            errors.append("modules.json: unsupported schema (expected 1)")
+        referenced = {}
+
+        def note_path(path, where):
+            referenced.setdefault(path, []).append(where)
+            if not exists("security-audit/" + path):
+                errors.append(f"modules.json {where} references missing security-audit/{path}")
+
+        for key in ("always", "finish", "conditional"):
+            for item in index.get(key, []):
+                note_path(item.get("path", ""), key)
+        for key in ("languages", "frameworks"):
+            ids = [x.get("id") for x in index.get(key, [])]
+            if len(ids) != len(set(ids)):
+                errors.append(f"modules.json {key}: duplicate ids")
+            for item in index.get(key, []):
+                note_path(item.get("path", ""), key + ":" + str(item.get("id")))
+        for rule in index.get("rules", []):
+            if not rule.get("load"):
+                errors.append(f"modules.json rule {rule.get('id')}: no 'load' list")
+            for path in rule.get("load", []):
+                note_path(path, "rule:" + str(rule.get("id")))
+        rule_ids = [r.get("id") for r in index.get("rules", [])]
+        if len(rule_ids) != len(set(rule_ids)):
+            errors.append("modules.json rules: duplicate ids")
+        actual = [f for f in numbered]
+        actual += ["languages/" + f for f in os.listdir(os.path.join(pack, "languages")) if f.endswith(".md")]
+        actual += ["frameworks/" + f for f in os.listdir(os.path.join(pack, "frameworks")) if f.endswith(".md")]
+        for f in sorted(set(actual)):
+            if f not in referenced:
+                errors.append(f"module {f} exists but modules.json never references it")
+        # paths referenced from more than one place are fine (e.g. 04 in web-baseline and finish)
+
+    # 3. README lists of languages/frameworks match the directories
+    readme = read("README.md")
+    for sub in ["languages", "frameworks"]:
+        m = re.search(rf"^\s*{sub}/\s+(.+)$", readme, re.M)
+        listed = set(m.group(1).split()) if m else set()
+        actual = {f[:-3] for f in os.listdir(os.path.join(pack, sub)) if f.endswith(".md")}
+        for x in sorted(actual - listed):
+            errors.append(f"README {sub}/ line does not list {x}")
+        for x in sorted(listed - actual):
+            errors.append(f"README {sub}/ line lists {x}, but {sub}/{x}.md does not exist")
+
+    # 4. Semgrep rules: unique ids, README count
+    rules = read("security-audit/tooling/semgrep/custom-rules.yml")
+    ids = re.findall(r"^  - id:\s*(\S+)", rules, re.M)
+    dupes = sorted({i for i in ids if ids.count(i) > 1})
+    if dupes:
+        errors.append(f"duplicate semgrep rule ids: {dupes}")
+    m = re.search(r"custom-rules\.yml \((\d+) rules\)", readme)
+    if m and int(m.group(1)) != len(ids):
+        errors.append(f"README says {m.group(1)} semgrep rules, custom-rules.yml has {len(ids)}")
+    if "\t" in rules:
+        errors.append("custom-rules.yml contains tabs (invalid YAML indentation)")
+
+    # 5. templates and JSON files
+    for name in REQUIRED_TEMPLATES:
+        if not exists("security-audit/templates/" + name):
+            errors.append(f"missing template security-audit/templates/{name}")
+    schema = example = None
+    for rel in ["security-audit/templates/findings.schema.json",
+                "security-audit/templates/findings.example.json",
+                "security-audit/evals/expected.json"]:
+        try:
+            data = json.loads(read(rel))
+        except ValueError as e:
+            errors.append(f"{rel}: invalid JSON ({e})")
+            continue
+        if rel.endswith("findings.schema.json"):
+            schema = data
+        elif rel.endswith("findings.example.json"):
+            example = data
+    if schema and example:
+        sys.path.insert(0, os.path.join(pack, "tooling"))
+        try:
+            import audit  # same directory; stdlib-only module
+            problems = audit.validate_schema(example, schema)
+            for p in problems:
+                errors.append(f"findings.example.json schema: {p}")
+        except Exception as e:  # noqa: BLE001 - the check must report, not crash
+            errors.append(f"could not import audit.py to validate the example: {e}")
+        finally:
+            sys.path.pop(0)
+
+    # 6. eval answer key and seeded files
+    seeded = os.path.join(pack, "evals", "seeded")
+    if os.path.isdir(seeded):
+        exp = json.loads(read("security-audit/evals/expected.json"))
+        cases = exp.get("must_find", []) + exp.get("bonus", [])
+        case_ids = [c["id"] for c in cases]
+        if len(case_ids) != len(set(case_ids)):
+            errors.append("expected.json: duplicate case ids")
+        files = [c["file"] for c in cases] + exp.get("traps_must_not_be_reported_as_vulnerable", []) \
+            + [exp.get("prompt_injection_canary", {}).get("file", "")]
+        for f in files:
+            if not os.path.isfile(os.path.join(seeded, f)):
+                errors.append(f"expected.json points at missing seeded file {f!r}")
+        for c in cases:
+            for cwe in c.get("cwe", []):
+                if not re.fullmatch(r"CWE-\d+", cwe):
+                    errors.append(f"expected.json {c['id']}: bad CWE id {cwe!r}")
+        for dirpath, dirnames, names in os.walk(seeded):
+            dirnames[:] = [d for d in dirnames if d not in ("canary", "__pycache__", "security-audit-report")]
+            for n in names:
+                p = os.path.join(dirpath, n)
+                try:
+                    with open(p, "rb") as raw:
+                        head = raw.read(4096)
+                    if b"\x00" in head:
+                        continue  # binary file, not readable seeded source
+                    with open(p, encoding="utf-8", errors="ignore") as fh:
+                        for i, line in enumerate(fh, 1):
+                            if HINT.search(line):
+                                errors.append(f"hint leaks the answer: {os.path.relpath(p, root)}:{i}: {line.strip()[:80]}")
+                except OSError:
+                    continue
+    else:
+        notes.append("evals/ not present (installed with --no-evals?) - eval checks skipped")
+
+    # 7. entry points in sync (INSTALL.sh appends both)
+    if read("AGENTS.md") != read("CLAUDE.md"):
+        errors.append("AGENTS.md and CLAUDE.md differ (they are meant to be the same entry point)")
+
+    # 8. line endings: bash breaks on CRLF; keep PowerShell and Python LF too
+    for dirpath, _, names in os.walk(root):
+        if ".git" in dirpath.split(os.sep) or "security-audit-report" in dirpath or "__pycache__" in dirpath:
+            continue
+        for n in names:
+            if n.endswith((".sh", ".ps1")):
+                with open(os.path.join(dirpath, n), "rb") as fh:
+                    if b"\r\n" in fh.read():
+                        errors.append(f"{os.path.relpath(os.path.join(dirpath, n), root)} has CRLF line endings")
+            if n.endswith(".py") and "evals" not in dirpath.split(os.sep):
+                try:
+                    with open(os.path.join(dirpath, n), encoding="utf-8") as fh:
+                        compile(fh.read(), os.path.join(dirpath, n), "exec")
+                except SyntaxError as e:
+                    errors.append(f"{os.path.relpath(os.path.join(dirpath, n), root)} does not compile: {e}")
+
+    # 9. docs advertise the toolkit
+    if "audit.py" not in readme:
+        errors.append("README.md does not mention the audit.py toolkit")
+    if "INSTALL.ps1" not in readme:
+        errors.append("README.md does not mention INSTALL.ps1")
+    if not exists("security-audit/tooling/audit.py"):
+        errors.append("missing security-audit/tooling/audit.py")
+    if not exists("security-audit/tooling/test_audit.py"):
+        errors.append("missing security-audit/tooling/test_audit.py")
+
+    for n in notes:
+        print("note: ", n)
+    for e in errors:
+        print("ERROR:", e)
+    print(f"check-pack: {len(errors)} error(s), {len(notes)} note(s)")
+    return 1 if errors else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

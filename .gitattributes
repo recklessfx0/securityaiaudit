@@ -1,0 +1,16 @@
+# Keep the repository portable: shell scripts and Python must stay LF even on Windows checkouts.
+* text=auto eol=lf
+
+*.sh   text eol=lf
+*.bash text eol=lf
+*.ps1  text eol=lf
+*.py   text eol=lf
+*.md   text eol=lf
+*.json text eol=lf
+*.yml  text eol=lf
+*.yaml text eol=lf
+*.toml text eol=lf
+
+# Windows batch launcher: cmd.exe is happiest with CRLF.
+*.cmd  text eol=crlf
+*.bat  text eol=crlf

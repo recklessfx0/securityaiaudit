@@ -1,0 +1,23 @@
+# Generated audit reports can contain sensitive details.
+security-audit-report/
+
+# Python
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.mypy_cache/
+
+# Local test and install sandboxes
+audit-test-*/
+.audit-test-*/
+_publish/
+
+# Virtual environments
+.venv/
+venv/
+
+# Editors and OS files
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db

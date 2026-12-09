@@ -1,0 +1,191 @@
+# Custom Semgrep rules — high-signal, low-noise supplements (PHP custom MVC, WordPress, Python/asyncpg, JS, LLM glue).
+# Run: semgrep scan --config security-audit/tooling/semgrep/custom-rules.yml .
+rules:
+  - id: php-sql-string-concat
+    languages: [php]
+    severity: ERROR
+    message: SQL built by string concatenation/interpolation with a request-derived value (CWE-89). Use prepared statements.
+    metadata: {cwe: "CWE-89", owasp: "A05:2025", asvs: "V1"}
+    patterns:
+      - pattern-either:
+          - pattern: $DB->query("...$VAR...")
+          - pattern: $DB->query("..." . $X . "...")
+          - pattern: mysqli_query($C, "..." . $X . "...")
+          - pattern: $WPDB->query("..." . $X . "...")
+          - pattern: $WPDB->get_results("..." . $X . "...")
+      - pattern-not: $DB->query("...")
+  - id: php-superglobal-into-include
+    languages: [php]
+    severity: ERROR
+    message: Request data reaches include/require (LFI/RCE, CWE-98).
+    metadata: {cwe: "CWE-98", owasp: "A05:2025"}
+    pattern-either:
+      - pattern: include $_GET[...]
+      - pattern: include $_POST[...]
+      - pattern: require $_REQUEST[...]
+      - pattern: include_once $_GET[...]
+      - pattern: require_once $_REQUEST[...]
+  - id: php-dynamic-method-from-request
+    languages: [php]
+    severity: ERROR
+    message: Controller/method dispatched from request input (arbitrary method call). Allowlist actions.
+    metadata: {cwe: "CWE-470", owasp: "A01:2025"}
+    pattern-either:
+      - pattern: $OBJ->{$_GET[...]}(...)
+      - pattern: $OBJ->{$_POST[...]}(...)
+      - pattern: $OBJ->{$_REQUEST[...]}(...)
+      - pattern: new $_GET[...]
+      - pattern: new $_REQUEST[...]
+  - id: php-loose-comparison-on-secret
+    languages: [php]
+    severity: WARNING
+    message: Loose/non-constant-time comparison of token/hash/password. Use hash_equals() and ===.
+    metadata: {cwe: "CWE-208", owasp: "A07:2025"}
+    pattern-either:
+      - pattern: $TOKEN == $_GET[...]
+      - pattern: $TOKEN == $_POST[...]
+      - pattern: $_POST[...] == $TOKEN
+      - pattern: md5(...) == md5(...)
+  - id: php-weak-password-hash
+    languages: [php]
+    severity: ERROR
+    message: Fast/weak hash applied to a password-like value. Use password_hash() with Argon2id/bcrypt.
+    metadata: {cwe: "CWE-916", owasp: "A04:2025"}
+    patterns:
+      - pattern-either:
+          - pattern: md5($PASSWORD)
+          - pattern: sha1($PASSWORD)
+          - pattern: hash("md5", $PASSWORD)
+          - pattern: hash("sha1", $PASSWORD)
+          - pattern: hash("sha256", $PASSWORD)
+      - metavariable-regex:
+          metavariable: $PASSWORD
+          regex: '(?i).*(pass|pwd).*'
+  - id: php-weak-random-token
+    languages: [php]
+    severity: WARNING
+    message: Non-cryptographic randomness. Use random_bytes()/random_int() for tokens, reset codes, session ids.
+    metadata: {cwe: "CWE-338", owasp: "A04:2025"}
+    pattern-either:
+      - pattern: rand(...)
+      - pattern: mt_rand(...)
+      - pattern: uniqid(...)
+  - id: php-unserialize-user-data
+    languages: [php]
+    severity: ERROR
+    message: unserialize() on request/cookie data (object injection, CWE-502). Use JSON or allowed_classes=false.
+    metadata: {cwe: "CWE-502", owasp: "A08:2025"}
+    pattern-either:
+      - pattern: unserialize($_COOKIE[...])
+      - pattern: unserialize($_GET[...])
+      - pattern: unserialize($_POST[...])
+      - pattern: unserialize($_REQUEST[...])
+  - id: php-echo-unescaped-superglobal
+    languages: [php]
+    severity: ERROR
+    message: Request data echoed without output encoding (reflected XSS, CWE-79).
+    metadata: {cwe: "CWE-79", owasp: "A05:2025"}
+    pattern-either:
+      - pattern: echo $_GET[...];
+      - pattern: echo $_POST[...];
+      - pattern: echo $_REQUEST[...];
+      - pattern: echo $_SERVER['PHP_SELF'];
+      - pattern: print $_GET[...];
+  - id: php-curl-ssl-verify-disabled
+    languages: [php]
+    severity: ERROR
+    message: TLS verification disabled in cURL (CWE-295).
+    metadata: {cwe: "CWE-295", owasp: "A04:2025"}
+    pattern-either:
+      - pattern: curl_setopt($C, CURLOPT_SSL_VERIFYPEER, false)
+      - pattern: curl_setopt($C, CURLOPT_SSL_VERIFYPEER, 0)
+      - pattern: curl_setopt($C, CURLOPT_SSL_VERIFYHOST, 0)
+  - id: php-wp-ajax-nopriv-review
+    languages: [php]
+    severity: WARNING
+    message: Unauthenticated WordPress AJAX/admin-post handler — verify nonce AND capability AND input handling.
+    metadata: {cwe: "CWE-862", owasp: "A01:2025"}
+    pattern-either:
+      - pattern: add_action("wp_ajax_nopriv_...", ...)
+      - pattern: add_action("admin_post_nopriv_...", ...)
+  - id: php-wp-rest-open-permission
+    languages: [php]
+    severity: ERROR
+    message: REST route with permissive/missing permission_callback.
+    metadata: {cwe: "CWE-862", owasp: "A01:2025"}
+    pattern: |
+      register_rest_route(..., ..., [..., 'permission_callback' => '__return_true', ...])
+  - id: python-sql-fstring
+    languages: [python]
+    severity: ERROR
+    message: SQL built with f-string/format/% in execute()/fetch*() (CWE-89). Use parameters ($1 / %s).
+    metadata: {cwe: "CWE-89", owasp: "A05:2025"}
+    pattern-either:
+      - pattern: $C.execute(f"...")
+      - pattern: $C.fetch(f"...")
+      - pattern: $C.fetchrow(f"...")
+      - pattern: $C.fetchval(f"...")
+      - pattern: $C.execute("..." % ...)
+      - pattern: $C.execute("...".format(...))
+      - pattern: $C.fetch("...".format(...))
+  - id: python-discord-unrestricted-mentions
+    languages: [python]
+    severity: INFO
+    message: Message sent without allowed_mentions; user-controlled text may ping @everyone/roles. Set AllowedMentions.none().
+    metadata: {cwe: "CWE-74", owasp: "A05:2025"}
+    patterns:
+      - pattern: $CH.send($CONTENT)
+      - pattern-not: $CH.send(..., allowed_mentions=..., ...)
+      - pattern-not: $CH.send("...")
+  - id: python-tls-verify-disabled
+    languages: [python]
+    severity: ERROR
+    message: TLS verification disabled (CWE-295).
+    metadata: {cwe: "CWE-295", owasp: "A04:2025"}
+    pattern-either:
+      - pattern: requests.$M(..., verify=False, ...)
+      - pattern: httpx.$M(..., verify=False, ...)
+  - id: python-pickle-loads
+    languages: [python]
+    severity: ERROR
+    message: pickle/yaml unsafe load — never on untrusted data (CWE-502).
+    metadata: {cwe: "CWE-502", owasp: "A08:2025"}
+    pattern-either:
+      - pattern: pickle.loads(...)
+      - pattern: pickle.load(...)
+      - pattern: yaml.load($X)
+      - pattern: torch.load($X)
+  - id: js-jwt-decode-without-verify
+    languages: [javascript, typescript]
+    severity: ERROR
+    message: JWT decoded without signature verification, or verify without algorithm allowlist (CWE-347).
+    metadata: {cwe: "CWE-347", owasp: "A07:2025"}
+    pattern-either:
+      - pattern: jwt.decode(...)
+      - pattern: jsonwebtoken.decode(...)
+      - pattern: jwt.verify($T, $K)
+  - id: js-mongo-operator-injection
+    languages: [javascript, typescript]
+    severity: WARNING
+    message: Request body/query passed directly into a database query object (NoSQL operator injection, CWE-943).
+    metadata: {cwe: "CWE-943", owasp: "A05:2025"}
+    pattern-either:
+      - pattern: $MODEL.find(req.body)
+      - pattern: $MODEL.findOne(req.body)
+      - pattern: $MODEL.find(req.query)
+      - pattern: $MODEL.findOne(req.query)
+      - pattern: "$MODEL.findOne({$K: req.body.$F})"
+  - id: js-llm-output-to-dom
+    languages: [javascript, typescript]
+    severity: ERROR
+    message: "LLM/chat output rendered as HTML (LLM05 Improper Output Handling, XSS). Escape or sanitise (DOMPurify) and strip images/links."
+    metadata: {cwe: "CWE-79", owasp: "A05:2025", llm: "LLM05"}
+    pattern-either:
+      - pattern: $EL.innerHTML = $RESP
+      - pattern: "<$X dangerouslySetInnerHTML={{__html: $RESP}} />"
+  - id: any-hardcoded-llm-or-bot-token
+    languages: [generic]
+    severity: ERROR
+    message: Possible hard-coded API/bot token. Rotate and move to a secret store.
+    metadata: {cwe: "CWE-798", owasp: "A04:2025"}
+    pattern-regex: '(sk-ant-[A-Za-z0-9_-]{20,}|sk-[A-Za-z0-9]{32,}|[MN][A-Za-z\d]{23,}\.[\w-]{6}\.[\w-]{27,}|hf_[A-Za-z0-9]{30,})'
