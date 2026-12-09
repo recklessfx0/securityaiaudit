@@ -12,6 +12,14 @@ umask 077
 SELF="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"            # .../security-audit/tooling
 TARGET="${1:-.}"; REPORT="${2:-security-audit-report}"; OFFLINE="${OFFLINE:-1}"
 [ -d "$TARGET" ] || { echo "no such directory: $TARGET" >&2; exit 1; }
+if [ "${RUN:-0}" != "1" ]; then
+  echo "External scanners are optional. This script is plan-only by default."
+  echo "Review: python3 \"$SELF/audit.py\" tools --installed"
+  echo "Plan:   python3 \"$SELF/audit.py\" scan \"$TARGET\" --plan"
+  echo "After the owner approves: RUN=1 $0 \"$TARGET\" \"$REPORT\""
+  echo "Or use audit.py scan --run --tools <ids> for a per-tool decision."
+  exit 0
+fi
 mkdir -p "$REPORT/raw" && REPORT="$(cd "$REPORT" && pwd)"; RAW="$REPORT/raw"   # absolute, so it survives the cd below
 cd "$TARGET" || { echo "cannot cd to $TARGET" >&2; exit 1; }
 LOG="$RAW/_runner.log"; : > "$LOG"; TOOLS="$RAW/_tools.tsv"
@@ -133,7 +141,8 @@ grep -RInE "${GREP_EXCL[@]}" "(eval\(|assert\(|unserialize\(|pickle\.loads|yaml\
 grep -RInoE "${GREP_EXCL[@]}" "(AKIA[0-9A-Z]{16}|-----BEGIN (RSA |EC |OPENSSH |DSA )?PRIVATE KEY-----|xox[abprs]-[0-9A-Za-z-]{10,}|gh[pousr]_[0-9A-Za-z]{30,}|github_pat_[0-9A-Za-z_]{40,}|sk_live_[0-9A-Za-z]{16,}|\bsk-(proj-|ant-)?[0-9A-Za-z_-]{20,}|AIza[0-9A-Za-z_-]{35}|[MN][A-Za-z0-9]{23,}\.[A-Za-z0-9_-]{6}\.[A-Za-z0-9_-]{27,})" . 2>/dev/null | redact_lines > "$RAW/grep-secret-patterns.txt"
 grep -RInE "${GREP_EXCL[@]}" "\\\$_(GET|POST|REQUEST|COOKIE)\[[^]]+\][^;]*(query|exec|include|require|echo|print|system|file_)" --include=*.php . > "$RAW/grep-php-taint-hints.txt" 2>/dev/null
 printf 'native-grep\tran\tbuilt-in\tgrep-*.txt, risky-files.txt, inventory.txt\tbuilt-in fallback always runs\n' >> "$TOOLS"
-
+NET_OK=false; [ "$OFFLINE" = "1" ] || NET_OK=true
+printf '{"generated":"%s","mode":"external","approved":["all-installed"],"declined":[],"not_installed":[],"network_allowed":%s,"native_sweeps":true,"note":"RUN=1 batch approval"}\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$NET_OK" > "$RAW/_consent.json"
 echo "== redact raw secret matches ==" | tee -a "$LOG"
 find "$RAW" -type f \( -name '*.json' -o -name '*.sarif' -o -name '*.txt' \) ! -name '_tools.tsv' -print0 2>/dev/null |
 while IFS= read -r -d '' f; do

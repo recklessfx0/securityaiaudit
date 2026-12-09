@@ -23,15 +23,23 @@ format are not improvised:
 ```bash
 AUDIT="python3 security-audit/tooling/audit.py"
 $AUDIT modules <target>                 # exact modules to load (reads modules.json)
+$AUDIT tools --installed                # optional cross-platform tools; nothing is run
 $AUDIT init <target> --mode standard    # report skeleton: findings.json, coverage.md, inventory.md, raw/
-$AUDIT scan <target> --offline          # installed scanners + built-in sweeps (no network by default)
+$AUDIT scan <target> --plan             # propose external tools; ask the owner before running them
+$AUDIT scan <target> --native-only      # built-in sweeps only (no external tools)
 $AUDIT new-finding <target> ...         # one finding as soon as it has a trace
 $AUDIT validate <target>                # schema + file:line evidence + secret redaction + consistency
-$AUDIT render <target>                  # REPORT.md + findings/F-###.md from findings.json
-$AUDIT status <target>                  # what is done and the next command
+$AUDIT finish <target>                  # validate + learn + render + summary.json
+$AUDIT learn <target> --from-report     # improvement proposals; ask before reporting upstream
 ```
 `findings.json` is the source of truth (schema: `templates/findings.schema.json`); the Markdown report is
 generated from it. A finding without a location, trace and refutation attempt is not a finding yet.
+
+### Tools are optional — consent first
+The catalog in `tooling/tools.json` is cross-platform and optional. Nothing is installed automatically.
+Show the owner the plan (`tools --installed`, `scan --plan`), explain read-only vs network vs active tools,
+and run only what the owner approves (`scan --run --tools ...`). If they decline, use `scan --native-only`.
+Record the decision in `raw/_consent.json`; never report a skipped tool as if it ran.
 
 ## 1. Authorisation & safety gate
 - Audit only code/systems the user owns or has written authorisation to test. If ownership is unclear, ask.
@@ -113,6 +121,18 @@ If you find a live-looking secret: report location + type + redacted preview (fi
   CWE + OWASP mapping, and a minimal fix. `Confirmed` findings have a PoC or tool evidence.
 - `coverage.md` has no unexplained `not reviewed` row; unverified ASVS chapters are `not verified`,
   never `pass`. The report ends with the reviewed-coverage statement and residual risk.
-- Scanners that ran are listed in `coverage.md`/`raw/_tools.tsv`; skipped tools are named as skipped.
+- Scanners that ran are listed in `coverage.md`/`raw/_tools.tsv`; skipped/declined tools are named as such;
+  `raw/_consent.json` records the owner's tool decision.
+- `audit.py finish` has saved `REPORT.md`, `findings/F-###.md`, `summary.json` and `learning.md`.
 - No full secrets, no pack/self findings, no invented CVE ids, versions, lines or tool output.
-- `REPORT.md` and every `findings/F-###.md` are rendered from `findings.json` (no drift).
+
+## 11. Learning and upstream feedback
+The pack should get better after every audit, without silently changing itself.
+- `audit.py detect` records unknown languages, frameworks and ecosystem manifests in `inventory.json`.
+- `audit.py learn --from-report` turns those gaps, new tools, better approaches and human review feedback
+  (`--review`) into proposals and draft modules under `security-audit-report/learning/`.
+- Proposals never modify `security-audit/`. A proposal becomes real only through a reviewed pull request.
+- Ask the project owner before posting anything to the official repository:
+  `https://github.com/recklessfx0/securityaiaudit`. Use `--report --dry-run` to show URLs; `--yes` is the
+  explicit consent flag. Never post secrets, private code, customer data or target-specific details.
+- If the owner declines, the proposal stays local in `learning.md`/`learning.json`.

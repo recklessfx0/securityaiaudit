@@ -278,6 +278,77 @@ class UserController {
         finally:
             sys.path.pop(0)
 
+    def test_tools_catalog_lists_cross_platform_auto_tools(self):
+        p = self.run_cli("tools", "--json")
+        data = json.loads(p.stdout)
+        tools = data["tools"]
+        self.assertGreaterEqual(len(tools), 50)
+        ids = [t["id"] for t in tools]
+        self.assertEqual(len(ids), len(set(ids)))
+        for t in tools:
+            self.assertTrue(set(t["platforms"]) <= {"windows", "linux", "macos"}, t["id"])
+            self.assertIn("install", t)
+        auto = {t["id"] for t in tools if t.get("auto")}
+        self.assertIn("gitleaks", auto)
+        self.assertIn("semgrep", auto)
+        self.assertIn("osv-scanner", auto)
+
+    def test_scan_plan_does_not_execute_or_create_report(self):
+        p = self.run_cli("scan", ".", "--plan", "--json")
+        data = json.loads(p.stdout)
+        self.assertIn("entries", data)
+        self.assertIn("consent", data)
+        self.assertFalse((self.proj / "security-audit-report" / "findings.json").exists())
+
+    def test_default_scan_is_native_only_and_records_consent(self):
+        self.init()
+        self.run_cli("scan", ".")
+        report = self.proj / "security-audit-report"
+        consent = json.loads((report / "raw" / "_consent.json").read_text(encoding="utf-8"))
+        self.assertEqual(consent["mode"], "native-only")
+        self.assertEqual(consent["approved"], [])
+        scan = json.loads((report / "raw" / "_scan.json").read_text(encoding="utf-8"))
+        self.assertIn("consent", scan)
+        self.assertEqual(scan["consent"]["mode"], "native-only")
+
+    def test_scan_run_without_approval_stays_native_only(self):
+        self.init()
+        self.run_cli("scan", ".", "--run")
+        consent = json.loads((self.proj / "security-audit-report" / "raw" / "_consent.json").read_text(encoding="utf-8"))
+        self.assertEqual(consent["mode"], "native-only")
+
+    def test_learn_unknown_framework_creates_draft_and_issue_url(self):
+        write(self.proj / "mix.exs", "defmodule Demo.MixProject do\n  defp deps, do: [{:phoenix, \"~> 1.7\"}]\nend\n")
+        write(self.proj / "app.ex", "defmodule Demo do\nend\n")
+        self.init()
+        self.run_cli("detect", ".", "--write")
+        p = self.run_cli("learn", ".", "--from-report", "--json")
+        data = json.loads(p.stdout)
+        kinds = {e["kind"] for e in data["entries"]}
+        self.assertIn("unknown-framework", kinds)
+        self.assertIn("unknown-language", kinds)
+        entry = next(e for e in data["entries"] if e["kind"] == "unknown-framework")
+        self.assertIn("github.com/recklessfx0/securityaiaudit/issues/new", entry["issue_url"])
+        self.assertTrue((self.proj / "security-audit-report" / entry["draft"]).exists())
+        p = self.run_cli("learn", ".", "--report", "--dry-run")
+        self.assertIn("Dry run", p.stdout)
+        self.assertIn("github.com/recklessfx0/securityaiaudit", p.stdout)
+
+    def test_finish_saves_report_summary_and_learning(self):
+        self.init()
+        self.add_finding()
+        self.run_cli("finish", ".")
+        report = self.proj / "security-audit-report"
+        for name in ["REPORT.md", "summary.json", "learning.md", "learning.json", "findings/F-001.md"]:
+            self.assertTrue((report / name).exists(), str(name))
+        text = (report / "REPORT.md").read_text(encoding="utf-8")
+        self.assertIn("Audit basis and consent", text)
+        self.assertIn("Learning and improvement opportunities", text)
+        summary = json.loads((report / "summary.json").read_text(encoding="utf-8"))
+        self.assertEqual(summary["findings"]["P1"], 1)
+        self.assertIn("approved", summary["tools"])
+        self.assertIn("declined", summary["tools"])
+
     def test_raw_tool_output_is_redacted(self):
         sys.path.insert(0, str(HERE))
         try:

@@ -6,13 +6,16 @@ human) does not have to improvise file formats, stack dispatch or validation.
 
 Commands (run `python3 audit.py <command> -h` for details):
 
+  tools        list the optional cross-platform tool catalog (installed status, consent)
   detect       detect stack / entry points / risky files and recommend modules
   modules      print only the modules to load (fast, for the start of an audit)
   init         scaffold security-audit-report/ (idempotent; never clobbers work)
-  scan         run installed scanners + built-in regex sweeps (no installs, no network by default)
+  scan         built-in sweeps + optional external tools after explicit consent
+  learn        record unknown stacks, new tools, review feedback, and proposals
   new-finding  append one finding to findings.json and render its Markdown file
   validate     schema + evidence + consistency checks on findings.json
-  render       generate REPORT.md, findings/F-###.md and (optionally) coverage.md
+  render       generate REPORT.md, findings/F-###.md and summary.json
+  finish       validate + learn + render + save the final report package
   diff         scope an audit to a PR/commit and list likely callers
   status       show what is done and the exact next command
   selftest     run the bundled tooling tests (delegates to test_audit.py)
@@ -38,15 +41,20 @@ import subprocess
 import sys
 import time
 import traceback
+import urllib.parse
 from collections import Counter, OrderedDict
 from datetime import datetime, timezone
 from pathlib import Path
 
-VERSION = "2.0.0"
+VERSION = "2.1.0"
 SCHEMA_ID = "security-audit-findings/2"
 INVENTORY_ID = "security-audit-inventory/1"
 STATE_FILE = ".audit-state.json"
 DEFAULT_OUT = "security-audit-report"
+OFFICIAL_REPO = "https://github.com/recklessfx0/securityaiaudit"
+TOOLS_INDEX = "tooling/tools.json"
+LEARNING_FILE = "learning.json"
+LEARNING_MD = "learning.md"
 
 PACK_DIR = Path(__file__).resolve().parent.parent
 PACK_ROOT = PACK_DIR.parent
@@ -458,6 +466,34 @@ def load_modules_index():
     return data
 
 
+def load_tools_index():
+    data = load_json(PACK_DIR / TOOLS_INDEX, {})
+    if not data or not isinstance(data.get("tools"), list):
+        raise SystemExit("error: security-audit/tooling/tools.json is missing or invalid")
+    return data
+
+
+def current_platform() -> str:
+    if os.name == "nt":
+        return "windows"
+    if sys.platform == "darwin":
+        return "macos"
+    return "linux"
+
+
+def tool_supports_platform(tool: dict, platform: str) -> bool:
+    return platform in (tool.get("platforms") or [])
+
+
+def tool_installed(tool: dict) -> bool:
+    binary = tool.get("binary")
+    if not binary:
+        return False
+    if os.name == "nt" and binary == "Invoke-ScriptAnalyzer":
+        return which("pwsh") is not None or which("powershell") is not None
+    return which(binary) is not None
+
+
 def language_matches(rule: dict, tree: Tree) -> bool:
     if rule.get("match_any"):
         return any(eval_condition(c, tree) for c in rule["match_any"])
@@ -619,6 +655,7 @@ def detect_inventory(target: Path, mode: str = "standard") -> dict:
         "root_files": [f for f in tree.files if "/" not in f][:30],
         "data_stores": detect_data_stores(tree),
         "trust_boundaries": detect_trust_boundaries(tree),
+        "unknowns": detect_unknowns(tree, languages, frameworks),
         "components": [{"path": d, "files": sum(1 for f in tree.files if f.startswith(d + "/")),
                         "risk": component_risk(d, tree.files)}
                        for d in sorted(tree.dirs) if "/" not in d][:60],
@@ -728,6 +765,139 @@ def detect_trust_boundaries(tree: Tree) -> list:
         if found:
             hits.append(label)
     return hits
+
+
+LANG_HINT_EXT = {
+    "ex": "Elixir", "exs": "Elixir", "erl": "Erlang", "hrl": "Erlang", "dart": "Dart",
+    "swift": "Swift", "scala": "Scala", "clj": "Clojure", "cljs": "ClojureScript",
+    "lua": "Lua", "zig": "Zig", "nim": "Nim", "jl": "Julia", "r": "R", "m": "Objective-C",
+    "mm": "Objective-C++", "fs": "F#", "fsx": "F#", "vb": "Visual Basic", "sol": "Solidity",
+    "vy": "Vyper", "move": "Move", "cairo": "Cairo", "hx": "Haxe", "elm": "Elm",
+    "cr": "Crystal", "d": "D", "pas": "Pascal", "asm": "Assembly",
+}
+
+ECOSYSTEM_MANIFESTS = {
+    "mix.exs": "Elixir/Mix",
+    "pubspec.yaml": "Dart/Flutter",
+    "Package.swift": "Swift Package Manager",
+    "build.sbt": "Scala/sbt",
+    "dune-project": "OCaml/Dune",
+    "shard.yml": "Crystal/Shards",
+    "project.clj": "Clojure/Leiningen",
+    "stack.yaml": "Haskell/Stack",
+    "cabal.project": "Haskell/Cabal",
+    "vcpkg.json": "C++/vcpkg",
+    "conanfile.py": "C++/Conan",
+}
+
+FRAMEWORK_SIGNALS = {
+    "phoenix": ("Phoenix (Elixir)", None),
+    "ecto": ("Ecto (Elixir)", None),
+    "rails": ("Ruby on Rails", "ruby-rails"),
+    "sinatra": ("Sinatra", None),
+    "hanami": ("Hanami", None),
+    "laravel/framework": ("Laravel", "laravel"),
+    "symfony/": ("Symfony", None),
+    "cakephp": ("CakePHP", None),
+    "codeigniter": ("CodeIgniter", None),
+    "slim/slim": ("Slim", None),
+    "drupal": ("Drupal", None),
+    "joomla": ("Joomla", None),
+    "magento": ("Magento", None),
+    "shopware": ("Shopware", None),
+    "django": ("Django", "django-flask-fastapi"),
+    "flask": ("Flask", "django-flask-fastapi"),
+    "fastapi": ("FastAPI", "django-flask-fastapi"),
+    "pyramid": ("Pyramid", None),
+    "tornado": ("Tornado", None),
+    "sanic": ("Sanic", None),
+    "litestar": ("Litestar", None),
+    "gradio": ("Gradio", None),
+    "streamlit": ("Streamlit", None),
+    "\"express\"": ("Express", "nextjs-express-node"),
+    "\"fastify\"": ("Fastify", "nextjs-express-node"),
+    "\"@nestjs/core\"": ("NestJS", "nextjs-express-node"),
+    "\"koa\"": ("Koa", None),
+    "\"hapi\"": ("hapi", None),
+    "\"next\"": ("Next.js", "nextjs-express-node"),
+    "\"nuxt\"": ("Nuxt", None),
+    "\"remix\"": ("Remix", None),
+    "\"astro\"": ("Astro", None),
+    "\"svelte\"": ("Svelte", None),
+    "\"vue\"": ("Vue", None),
+    "\"react\"": ("React", None),
+    "\"@angular/core\"": ("Angular", None),
+    "spring-boot": ("Spring Boot", "spring-boot"),
+    "quarkus": ("Quarkus", None),
+    "micronaut": ("Micronaut", None),
+    "dropwizard": ("Dropwizard", None),
+    "microsoft.aspnetcore": ("ASP.NET Core", None),
+    "blazor": ("Blazor", None),
+    "actix-web": ("Actix Web", None),
+    "axum": ("Axum", None),
+    "rocket": ("Rocket", None),
+    "warp": ("Warp", None),
+    "gin-gonic/gin": ("Gin", None),
+    "labstack/echo": ("Echo", None),
+    "gofiber/fiber": ("Fiber", None),
+    "go-chi/chi": ("chi", None),
+    "gorilla/mux": ("Gorilla Mux", None),
+    "flutter": ("Flutter", None),
+    "\"react-native\"": ("React Native", None),
+    "\"expo\"": ("Expo", None),
+    "\"electron\"": ("Electron", None),
+    "discord": ("Discord bot", "discord-bots"),
+    "woocommerce": ("WooCommerce", "wordpress-woocommerce"),
+    "question2answer": ("Question2Answer", "question2answer-cms"),
+}
+
+MANIFEST_FILES = ["package.json", "composer.json", "requirements.txt", "pyproject.toml",
+                  "Pipfile", "go.mod", "Cargo.toml", "Gemfile", "pom.xml", "build.gradle",
+                  "build.gradle.kts", "mix.exs", "pubspec.yaml", "Package.swift", "build.sbt",
+                  "project.clj", "shard.yml", "dune-project", "vcpkg.json", "conanfile.py"]
+
+
+def detect_unknowns(tree: Tree, languages: list, frameworks: list) -> dict:
+    """Find stacks the pack has no module for, so `learn` can propose one."""
+    known_exts = set()
+    for rule in load_modules_index().get("languages", []):
+        for ext in rule.get("ext_any") or []:
+            known_exts.add(ext.lower().lstrip("."))
+    unknown_languages = []
+    for ext, count in tree.by_ext.items():
+        if not ext or ext in known_exts or ext not in LANG_HINT_EXT:
+            continue
+        if count:
+            unknown_languages.append({"label": LANG_HINT_EXT[ext], "extension": ext, "files": count})
+    unknown_manifests = []
+    for manifest, label in ECOSYSTEM_MANIFESTS.items():
+        if tree.has_file(manifest):
+            unknown_manifests.append({"manifest": manifest, "label": label})
+    detected_ids = {x.get("id") for x in frameworks}
+    unknown_frameworks = []
+    manifest_text = {}
+    for manifest in MANIFEST_FILES:
+        if tree.has_file(manifest):
+            for rel in tree.matching_files(manifest, limit=3):
+                manifest_text[rel] = read_text(tree.root / rel, limit=2_000_000).lower()
+    for signal, (label, module_id) in FRAMEWORK_SIGNALS.items():
+        if module_id and module_id in detected_ids:
+            continue
+        for rel, text in manifest_text.items():
+            if signal.lower() in text:
+                unknown_frameworks.append({"label": label, "signal": signal, "evidence": rel,
+                                           "module": module_id})
+                break
+    # Deduplicate by label.
+    unknown_frameworks = list({x["label"]: x for x in unknown_frameworks}.values())
+    result = {}
+    if unknown_languages:
+        result["languages"] = unknown_languages
+    if unknown_frameworks:
+        result["frameworks"] = unknown_frameworks
+    if unknown_manifests:
+        result["manifests"] = unknown_manifests
+    return result
 
 
 # ---------------------------------------------------------------------------
@@ -845,6 +1015,23 @@ def render_inventory_md(inv: dict) -> str:
     lines.append("- Data stores: " + (", ".join(inv.get("data_stores") or []) or "none detected"))
     lines.append("- Trust boundaries / integrations: " + (", ".join(inv.get("trust_boundaries") or []) or "none detected"))
     lines.append("")
+    unknowns = inv.get("unknowns") or {}
+    if unknowns:
+        lines.append("## Unknown / unsupported stack")
+        lines.append("")
+        lines.append("These look like stacks the pack has no dedicated module for. Run `audit.py learn --from-report` "
+                     "to create a proposal and a draft module, then ask the owner before reporting it upstream.")
+        lines.append("")
+        if unknowns.get("languages"):
+            lines.append("- Languages: " + ", ".join("%s (.%s, %d files)" % (x["label"], x["extension"], x["files"])
+                                                      for x in unknowns["languages"]))
+        if unknowns.get("frameworks"):
+            lines.append("- Frameworks: " + ", ".join("%s (`%s`)" % (x["label"], x["evidence"])
+                                                      for x in unknowns["frameworks"]))
+        if unknowns.get("manifests"):
+            lines.append("- Ecosystems: " + ", ".join("%s (`%s`)" % (x["label"], x["manifest"])
+                                                      for x in unknowns["manifests"]))
+        lines.append("")
     lines.append("## Risky files and CI/CD")
     lines.append("")
     lines.append("Risky files: " + (", ".join("`%s`" % f for f in inv.get("risky_files", [])[:20]) or "none detected"))
@@ -934,6 +1121,12 @@ def render_coverage_md(inv: dict) -> str:
     lines.append("| (not run yet) | - | - | - | run `audit.py scan` and then `scan --update-coverage` |")
     lines.append("<!-- tools:end -->")
     lines.append("")
+    lines.append("## Tool consent")
+    lines.append("")
+    lines.append("- Approved by owner (`raw/_consent.json`): see the consent record after `audit.py scan`.")
+    lines.append("- External tools are optional; skipped/declined tools are never reported as clean.")
+    lines.append("- Built-in sweeps always run and need no external tool.")
+    lines.append("")
     lines.append("## ASVS 5.0 L2 chapter matrix")
     lines.append("")
     lines.append("| Chapter | Result (pass/fail/n.a./not verified) | Findings |")
@@ -1019,12 +1212,21 @@ def cmd_modules(args) -> int:
     if args.json:
         print(json.dumps({"target": inv["target"], "languages": inv["languages"],
                           "frameworks": inv["frameworks"], "modules": inv["modules"],
+                          "unknowns": inv.get("unknowns", {}),
                           "conditional": inv.get("conditional", [])},
                          indent=2, ensure_ascii=False))
         return 0
     print("Target: %s" % target)
     print("Languages: " + (", ".join(x["label"] for x in inv["languages"]) or "none detected"))
     print("Frameworks: " + (", ".join(x["label"] for x in inv["frameworks"]) or "none detected"))
+    unknowns = inv.get("unknowns") or {}
+    if unknowns:
+        parts = []
+        for kind in ("languages", "frameworks", "manifests"):
+            for x in unknowns.get(kind) or []:
+                parts.append(x.get("label") or x.get("manifest") or "?")
+        print("Unknown/unsupported: " + ", ".join(sorted(set(parts))))
+        print("  Run `audit.py learn --from-report` to draft a module/issue proposal.")
     print("")
     print("Read these modules, in this order (nothing else from the pack):")
     for m in inv["modules"]:
@@ -1035,6 +1237,57 @@ def cmd_modules(args) -> int:
         print("Conditional (only when the user names an authorised URL/environment):")
         for m in inv["conditional"]:
             print("  %s - %s" % (m["path"], m.get("why", "")))
+    return 0
+
+
+def cmd_tools(args) -> int:
+    index = load_tools_index()
+    platform = current_platform() if not getattr(args, "all_platforms", False) else None
+    tools = []
+    for entry in index["tools"]:
+        if platform and not tool_supports_platform(entry, platform):
+            continue
+        if args.category and entry.get("category") != args.category:
+            continue
+        if args.auto_only and not entry.get("auto"):
+            continue
+        row = dict(entry)
+        row["installed"] = tool_installed(entry)
+        if args.installed and not row["installed"]:
+            continue
+        tools.append(row)
+    if args.consent:
+        print(index.get("consent", {}).get("prompt", ""))
+        print("")
+        print("Agent rule: " + index.get("consent", {}).get("agent_rule", ""))
+        return 0
+    if args.markdown:
+        print("| Tool | Category | Platforms | Installed here | Network | Risk | Auto |")
+        print("|---|---|---|---|---|---|---|")
+        for t in tools:
+            print("| [%s](%s) | %s | %s | %s | %s | %s | %s |" % (
+                t["name"], t.get("url", ""), t.get("category", ""),
+                ", ".join(t.get("platforms") or []), "yes" if t["installed"] else "no",
+                "yes" if t.get("network") else "no", t.get("risk", ""), "yes" if t.get("auto") else "no"))
+        return 0
+    if args.json:
+        print(json.dumps({"platform": platform or "all", "consent": index.get("consent", {}), "tools": tools},
+                         indent=2, ensure_ascii=False))
+        return 0
+    print("Platform: %s" % (platform or "all"))
+    print("External tools are optional. None is installed or run automatically; the owner must approve before a scan.")
+    print("")
+    print("%-22s %-13s %-9s %-7s %s" % ("TOOL", "CATEGORY", "INSTALLED", "AUTO", "PLATFORMS"))
+    for t in tools:
+        print("%-22s %-13s %-9s %-7s %s" % (
+            t["id"], t.get("category", ""), "yes" if t["installed"] else "no",
+            "yes" if t.get("auto") else "manual", ", ".join(t.get("platforms") or [])))
+    print("")
+    print("Show the owner the proposed tools before running them, then use:")
+    print("  audit.py scan <target> --run --tools <id,id>    # after approval")
+    print("  audit.py scan <target> --run --yes               # approve all applicable tools")
+    print("  audit.py scan <target> --native-only             # built-in sweeps only")
+    print("Details: audit.py tools --json | --markdown | --consent")
     return 0
 
 
@@ -1506,39 +1759,198 @@ COMMON_TOOLS = ["gitleaks", "trufflehog", "semgrep", "osv-scanner", "trivy", "sy
                 "bandit", "checkov", "hadolint", "shellcheck", "actionlint", "zizmor"]
 
 
+def build_scan_plan(target: Path, pack: Path, raw: Path, offline: bool) -> dict:
+    """Describe installed/applicable tools and the optional tools that are not installed."""
+    index = load_tools_index()
+    catalog = {t["id"]: t for t in index.get("tools", [])}
+    specs = tool_specs(target, pack, raw, offline)
+    entries = []
+    seen_ids = set()
+    for spec in specs:
+        base = spec["name"].split(":")[0]
+        if base in seen_ids:
+            continue
+        seen_ids.add(base)
+        meta = catalog.get(base, {})
+        entries.append({
+            "id": base,
+            "name": meta.get("name", base),
+            "category": meta.get("category", "other"),
+            "description": meta.get("description", ""),
+            "risk": meta.get("risk", "read-only"),
+            "network": meta.get("network", spec.get("network", False)),
+            "output": meta.get("output", spec.get("out", "")),
+            "installed": True,
+            "applicable": True,
+            "command": meta.get("command", " ".join(spec.get("cmd", []))),
+        })
+    auto_ids = [t["id"] for t in index.get("tools", []) if t.get("auto")]
+    present = {e["id"] for e in entries}
+    not_installed, not_applicable = [], []
+    for tid in auto_ids:
+        if tid in present:
+            continue
+        meta = catalog.get(tid, {})
+        if tool_installed(meta):
+            not_applicable.append({"id": tid, "name": meta.get("name", tid), "reason": "installed but not applicable to this target"})
+        else:
+            not_installed.append({"id": tid, "name": meta.get("name", tid), "reason": "not installed"})
+    return {
+        "target": str(target),
+        "offline": offline,
+        "entries": entries,
+        "not_installed": not_installed,
+        "not_applicable": not_applicable,
+        "auto_ids": auto_ids,
+        "consent": index.get("consent", {}),
+    }
+
+
+def print_scan_plan(plan: dict) -> None:
+    print("External tools are optional. Nothing below is installed or run automatically.")
+    print("")
+    if plan["entries"]:
+        print("Installed and applicable (approval required):")
+        for e in plan["entries"]:
+            net = "network" if e["network"] and not plan["offline"] else ("offline-safe" if not e["network"] else "network blocked")
+            print("  %-22s %-12s %-10s %s" % (e["id"], e["category"], e["risk"], net))
+            if e.get("description"):
+                print("      " + e["description"])
+    else:
+        print("No applicable external tools are installed. The built-in sweeps can still run.")
+    if plan["not_installed"]:
+        print("")
+        print("Optional tools not installed:")
+        print("  " + ", ".join(x["id"] for x in plan["not_installed"]))
+    if plan.get("not_applicable"):
+        print("")
+        print("Installed but not applicable to this target:")
+        print("  " + ", ".join(x["id"] for x in plan["not_applicable"]))
+    print("")
+    print("Built-in sweeps (native-grep, risky-file inventory, secrets/sink hints) always run and need no external tool.")
+    print("After the owner approves, run:")
+    if plan["entries"]:
+        print("  audit.py scan <target> --run --tools %s" % ",".join(e["id"] for e in plan["entries"][:8]))
+    print("  audit.py scan <target> --run --yes       # approve all applicable tools")
+    print("  audit.py scan <target> --native-only     # no external tools")
+
+
+def write_consent(raw: Path, mode: str, approved, declined, not_installed, offline: bool, note: str = "") -> dict:
+    record = {
+        "generated": iso_now(),
+        "mode": mode,
+        "approved": sorted(set(approved)),
+        "declined": sorted(set(declined)),
+        "not_installed": sorted(set(not_installed)),
+        "network_allowed": not offline,
+        "native_sweeps": True,
+        "note": note,
+    }
+    save_json(raw / "_consent.json", record)
+    return record
+
+
 def cmd_scan(args) -> int:
     target = resolve_target(args)
     out = find_report_dir(target, args.out)
     raw = out / "raw"
+    pack = find_pack()
+    offline = bool(args.offline)
+    plan = build_scan_plan(target, pack, raw, offline)
+
+    if args.plan:
+        if args.json:
+            print(json.dumps(plan, indent=2, ensure_ascii=False))
+        else:
+            print_scan_plan(plan)
+        return 0
+
     raw.mkdir(parents=True, exist_ok=True)
     protect_dir(out)
     protect_dir(raw)
-    pack = find_pack()
-    offline = bool(args.offline)
+
+    if args.native_only and (args.run or args.yes or args.tools or args.only):
+        print("error: --native-only cannot be combined with --run/--yes/--tools/--only", file=sys.stderr)
+        return 2
+
+    wanted = {x.strip() for x in (args.tools or args.only or "").split(",") if x.strip()}
+    run_external = not args.native_only and (args.run or args.yes or bool(wanted))
+    selected = []
+    if run_external:
+        specs = plan["entries"]
+        if wanted:
+            selected = [e for e in specs if e["id"] in wanted or e["id"].split(":")[0] in wanted]
+            missing = sorted(wanted - {e["id"] for e in selected} - {e["id"].split(":")[0] for e in selected})
+            if missing:
+                print("note: requested tool(s) not installed or not applicable: %s" % ", ".join(missing))
+        elif args.run and not args.yes:
+            if sys.stdin.isatty():
+                print_scan_plan(plan)
+                try:
+                    answer = input("Run these external tools? [y/N] ").strip().lower()
+                except EOFError:
+                    answer = ""
+                if answer not in ("y", "yes"):
+                    run_external = False
+                else:
+                    selected = list(specs)
+            else:
+                print("No --tools and no --yes in a non-interactive session; external tools were not run.", file=sys.stderr)
+                print_scan_plan(plan)
+                run_external = False
+        else:
+            selected = list(specs)
+    else:
+        specs = plan["entries"]
+
     rows = []
-    specs = tool_specs(target, pack, raw, offline)
-    if args.native_only:
-        specs = []
-    for spec in specs:
-        if args.only:
-            wanted = {x.strip() for x in args.only.split(",") if x.strip()}
-            if spec["name"].split(":")[0] not in wanted and spec["name"] not in wanted:
+    approved = []
+    if run_external:
+        all_specs = tool_specs(target, pack, raw, offline)
+        for entry in selected:
+            matches = [s for s in all_specs if s["name"] == entry["id"] or s["name"].split(":")[0] == entry["id"]]
+            if not matches:
                 continue
-        if offline and spec.get("network"):
-            spec["offline"] = True
-        print("[scan] %s" % spec["name"], flush=True)
-        rows.append(run_tool(spec, target, raw, args.timeout))
+            approved.append(entry["id"])
+            for spec in matches:
+                if offline and spec.get("network"):
+                    spec["offline"] = True
+                print("[scan] %s" % spec["name"], flush=True)
+                rows.append(run_tool(spec, target, raw, args.timeout))
+    declined = [e["id"] for e in specs if e["id"] not in approved]
+    if run_external and not selected:
+        print("note: no approved external tool is available/applicable; running native sweeps only.", file=sys.stderr)
+        run_external = False
+    if args.native_only:
+        mode = "native-only"
+        note = "explicit --native-only"
+    elif run_external:
+        mode = "external"
+        note = "--tools" if wanted else ("--yes" if args.yes else "interactive approval")
+    else:
+        mode = "native-only"
+        note = "external tools not approved"
+    consent = write_consent(raw, mode, approved, declined,
+                            [x["id"] for x in plan["not_installed"]], offline, note)
+
     exclusions = self_exclusions(target)
     filtered_self = 0
     filtered_self += filter_gitleaks(raw / "gitleaks.json", exclusions)
     filtered_self += filter_trufflehog(raw / "trufflehog.json", exclusions)
-    for name in COMMON_TOOLS:
+    for name in plan["auto_ids"]:
         if any(r["tool"].split(":")[0] == name for r in rows):
             continue
-        if which(name):
-            reason = "skipped: --native-only" if args.native_only else ("skipped: not selected" if args.only else "skipped: not applicable to this target")
+        meta = {t["id"]: t for t in load_tools_index().get("tools", [])}.get(name, {})
+        binary = meta.get("binary", name)
+        if any(e["id"] == name for e in plan["entries"]) or which(binary):
+            if args.native_only:
+                reason = "skipped: --native-only"
+            elif not run_external:
+                reason = "skipped: awaiting consent"
+            else:
+                reason = "skipped: not selected"
             rows.append({"tool": name, "result": reason,
-                         "version": probe_version([name]), "output": "-", "note": ""})
+                         "version": probe_version([binary]) if which(binary) else "-", "output": "-", "note": ""})
         else:
             rows.append({"tool": name, "result": "skipped: not installed",
                          "version": "-", "output": "-", "note": ""})
@@ -1555,7 +1967,7 @@ def cmd_scan(args) -> int:
     write_text(raw / "_tools.tsv", "\n".join(tsv) + "\n")
     scan = {"generated": iso_now(), "target": str(target), "offline": offline,
             "tools": rows, "native": native, "files": native["files_scanned"],
-            "filtered_self_findings": filtered_self}
+            "filtered_self_findings": filtered_self, "consent": consent}
     save_json(raw / "_scan.json", scan)
     if args.update_coverage:
         if render_coverage_from_scan(out):
@@ -1571,6 +1983,11 @@ def cmd_scan(args) -> int:
         print("%-26s %-10s %s" % (r["tool"], r["result"], r["output"]))
     print("")
     print("Native sweeps: %d files, %d hits" % (native["files_scanned"], sum(native["findings"].values())))
+    if not run_external:
+        print("External tools: none run (optional; consent required). Built-in native sweeps completed.")
+        print("Plan: audit.py scan <target> --plan   •   After approval: --run --tools <ids>")
+    else:
+        print("External tools approved: %s" % (", ".join(approved) or "none"))
     if filtered_self:
         print("Filtered %d scanner finding(s) that pointed at the pack/reports themselves (out of scope)." % filtered_self)
     print("Raw output: %s" % raw)
@@ -2081,6 +2498,25 @@ def render_report_md(data: dict, out: Path) -> str:
     lines.append("| Standards | OWASP Top 10:2025 · ASVS 5.0 (L2) · API Top 10:2023 · LLM Top 10 2025 · Agentic Top 10 2026 · CWE · CVSS v4.0 |")
     lines.append("| Tools | %s |" % (", ".join(tools_meta) or "see coverage.md"))
     lines.append("")
+    scope = meta.get("scope") or []
+    out_scope = meta.get("out_of_scope") or []
+    lines.append("## Audit basis and consent")
+    lines.append("")
+    lines.append("- **Scope**: %s" % (", ".join("`%s`" % x for x in scope) or "not recorded"))
+    lines.append("- **Out of scope**: %s" % (", ".join(str(x) for x in out_scope) or "not recorded"))
+    lines.append("- **Dynamic testing**: %s" % (meta.get("dynamic") or "no"))
+    consent = load_json(out / "raw" / "_consent.json", {}) or {}
+    if consent:
+        lines.append("- **Tool consent**: mode `%s`; approved external tools: %s; declined: %s; not installed: %s" % (
+            consent.get("mode", "?"),
+            ", ".join(consent.get("approved") or []) or "none",
+            ", ".join(consent.get("declined") or []) or "none",
+            ", ".join(consent.get("not_installed") or []) or "none"))
+        lines.append("- **Network for scanners**: %s" % ("allowed" if consent.get("network_allowed") else "not allowed"))
+        lines.append("- **Built-in sweeps**: always run; they do not depend on external tools.")
+    else:
+        lines.append("- **Tool consent**: no scan consent record yet; run `audit.py scan --plan` and ask the owner.")
+    lines.append("")
     lines.append("## 1. Executive summary")
     lines.append("")
     summary = (meta.get("executive_summary") or "").strip()
@@ -2183,6 +2619,45 @@ def render_report_md(data: dict, out: Path) -> str:
     lines.append("| ≤ 30 days | P2 | medium issues and missing controls |")
     lines.append("| backlog | P3 / Info | hardening and defence in depth |")
     lines.append("")
+    learning = load_learning(out)
+    entries = learning.get("entries") or []
+    lines.append("## 10. Learning and improvement opportunities")
+    lines.append("")
+    if entries:
+        lines.append("These are proposals for the audit pack, not target vulnerabilities. Review them with the owner; "
+                     "nothing is posted automatically.")
+        lines.append("")
+        lines.append("| ID | Kind | Proposal | Upstream issue |")
+        lines.append("|---|---|---|---|")
+        for e in entries:
+            lines.append("| %s | %s | %s | %s |" % (
+                e.get("id"), e.get("kind"), md_escape(e.get("title")),
+                "[open](%s)" % e.get("issue_url") if e.get("issue_url") else "-"))
+        lines.append("")
+        lines.append("Full details and drafts: `learning.md` and `learning/drafts/`.")
+        lines.append("")
+        lines.append("Report upstream only after explicit owner approval:")
+        lines.append("`audit.py learn <target> --report --dry-run` then `--report --yes`.")
+    else:
+        lines.append("No unknown stacks, missing tools or review observations were recorded. "
+                     "Run `audit.py learn --from-report` after the audit to capture improvement ideas.")
+    lines.append("")
+    lines.append("## 11. Artefacts and verification")
+    lines.append("")
+    lines.append("| Artefact | Purpose |")
+    lines.append("|---|---|")
+    lines.append("| `REPORT.md` | this summary |")
+    lines.append("| `findings.json` | structured source of truth |")
+    lines.append("| `findings/F-###.md` | per-finding evidence and fix |")
+    lines.append("| `inventory.md` / `inventory.json` | stack and attack surface |")
+    lines.append("| `coverage.md` | reviewed / skimmed / not reviewed ledger and tool table |")
+    lines.append("| `threat-model.md` | STRIDE model (standard/deep) |")
+    lines.append("| `raw/` | scanner output and `_tools.tsv` / `_consent.json` |")
+    lines.append("| `learning.md` / `learning.json` | improvement proposals and upstream issue drafts |")
+    lines.append("| `summary.json` | machine-readable final summary |")
+    lines.append("")
+    lines.append("Before handing off, run `audit.py validate --strict` and confirm every `not reviewed` row has a reason.")
+    lines.append("")
     lines.append("## Appendix A — Methodology and tools")
     lines.append("")
     lines.append("- Method: DISCOVER → TRACE → REFUTE → RATE → FIX; every finding has evidence and a refutation attempt.")
@@ -2229,9 +2704,414 @@ def cmd_render(args) -> int:
     render_all(out, data, write_report=not args.no_report)
     if (out / "coverage.md").is_file():
         render_coverage_from_scan(out)
+    target = resolve_report_target(out, data, target)
+    val = validate_findings(data, target, out, strict=False)
+    save_json(out / "summary.json", build_summary(out, target, data, val))
     state = load_state(out)
     save_state(out, target, state.get("mode", "standard"), {"phase": "rendered"})
     print("Rendered %d finding file(s) and REPORT.md in %s" % (len(data.get("findings") or []), out))
+    return 0
+
+
+# ---------------------------------------------------------------------------
+# learning / finish
+# ---------------------------------------------------------------------------
+
+def slugify(value: str) -> str:
+    s = re.sub(r"[^a-z0-9]+", "-", str(value).lower()).strip("-")
+    return s[:80] or "proposal"
+
+
+def load_learning(out: Path) -> dict:
+    data = load_json(out / LEARNING_FILE, None)
+    if not isinstance(data, dict) or not isinstance(data.get("entries"), list):
+        return {"schema": 1, "generated": iso_now(), "entries": []}
+    return data
+
+
+def issue_url(entry: dict) -> str:
+    title = "[learning] " + str(entry.get("title", "audit improvement"))
+    target_label = Path(str(entry.get("target") or "")).name or "not recorded"
+    body = "\n".join([
+        "## Observation",
+        str(entry.get("detail", "")),
+        "",
+        "## Proposed change",
+        str(entry.get("proposed_change", "")),
+        "",
+        "## Audit context",
+        "- Kind: %s" % entry.get("kind", "unknown"),
+        "- Target: %s" % target_label,
+        "- Evidence: %s" % ", ".join(entry.get("evidence") or []),
+        "- Draft: %s" % entry.get("draft", "none"),
+        "",
+        "Generated by the security-audit pack. Please remove any sensitive details before posting.",
+    ])
+    return OFFICIAL_REPO + "/issues/new?title=" + urllib.parse.quote_plus(title) + \
+        "&body=" + urllib.parse.quote_plus(body) + "&labels=enhancement"
+
+
+def draft_module(out: Path, entry: dict) -> str:
+    template = PACK_DIR / "learning" / "module-template.md"
+    base = read_text(template) if template.is_file() else (
+        "# {{name}}\n\n## Sources\n\n## Sinks\n\n## High-yield patterns\n\n## Tools\n")
+    content = base.replace("{{name}}", str(entry.get("title", "New module")))
+    content = content.replace("{{kind}}", str(entry.get("kind", "module")))
+    content = content.replace("{{date}}", today())
+    content = content.replace("{{evidence}}", ", ".join(entry.get("evidence") or []) or "not recorded")
+    content = content.replace("{{description}}", str(entry.get("detail", "")))
+    path = out / "learning" / "drafts" / (slugify(entry.get("title", "module")) + ".md")
+    write_text(path, content)
+    return rel_posix(path, out)
+
+
+def render_learning_md(data: dict, out: Path) -> str:
+    entries = data.get("entries") or []
+    lines = ["# Learning and improvement proposals", ""]
+    lines.append("Target: `%s` · Generated: %s" % (data.get("target", "?"), data.get("generated", iso_now())))
+    lines.append("")
+    lines.append("These are proposals, not pack changes. Review them with the project owner. The pack never "
+                 "modifies itself automatically; accepted improvements become modules, eval cases, or tool "
+                 "integrations through a normal pull request.")
+    lines.append("")
+    if not entries:
+        lines.append("No observations were recorded for this audit.")
+        return "\n".join(lines) + "\n"
+    lines.append("| ID | Kind | Proposal | Upstream issue |")
+    lines.append("|---|---|---|---|")
+    for e in entries:
+        lines.append("| %s | %s | %s | %s |" % (e.get("id"), e.get("kind"), md_escape(e.get("title")),
+                                                "[open](%s)" % e.get("issue_url") if e.get("issue_url") else "-"))
+    lines.append("")
+    for e in entries:
+        lines.append("## %s — %s" % (e.get("id"), e.get("title")))
+        lines.append("")
+        lines.append("- **Kind**: %s" % e.get("kind"))
+        lines.append("- **Detail**: %s" % e.get("detail", ""))
+        lines.append("- **Evidence**: %s" % (", ".join(e.get("evidence") or []) or "not recorded"))
+        lines.append("- **Proposed change**: %s" % e.get("proposed_change", ""))
+        if e.get("draft"):
+            lines.append("- **Draft**: `%s`" % e["draft"])
+        if e.get("issue_url"):
+            lines.append("- **Report upstream**: %s" % e["issue_url"])
+        lines.append("")
+    lines.append("## Reporting upstream")
+    lines.append("")
+    lines.append("Ask the project owner before posting anything. Then run:")
+    lines.append("")
+    lines.append("```bash")
+    lines.append("audit.py learn <target> --report --dry-run")
+    lines.append("audit.py learn <target> --report --yes   # only after explicit approval")
+    lines.append("```")
+    lines.append("")
+    lines.append("Official repository: %s" % OFFICIAL_REPO)
+    lines.append("")
+    return "\n".join(lines)
+
+
+def write_learning(out: Path, target: Path, entries: list) -> dict:
+    existing = load_learning(out)
+    seen = {(e.get("kind"), e.get("title")) for e in existing.get("entries") or []}
+    next_num = 1
+    for e in existing.get("entries") or []:
+        m = re.fullmatch(r"L-(\d{3})", str(e.get("id", "")))
+        if m:
+            next_num = max(next_num, int(m.group(1)) + 1)
+    for entry in entries:
+        key = (entry.get("kind"), entry.get("title"))
+        if key in seen:
+            continue
+        entry["id"] = "L-%03d" % next_num
+        next_num += 1
+        entry.setdefault("created", iso_now())
+        entry.setdefault("target", str(target))
+        if entry.get("kind") in ("unknown-framework", "unknown-language", "new-ecosystem"):
+            entry["draft"] = draft_module(out, entry)
+        entry.setdefault("issue_url", issue_url(entry))
+        existing.setdefault("entries", []).append(entry)
+        seen.add(key)
+    existing["schema"] = 1
+    existing["generated"] = iso_now()
+    existing["target"] = str(target)
+    save_json(out / LEARNING_FILE, existing)
+    write_text(out / LEARNING_MD, render_learning_md(existing, out))
+    return existing
+
+
+def entries_from_report(out: Path, target: Path) -> list:
+    entries = []
+    inv = load_json(out / "inventory.json", {}) or {}
+    unknowns = inv.get("unknowns") or {}
+    for x in unknowns.get("frameworks") or []:
+        entries.append({
+            "kind": "unknown-framework",
+            "title": "Add a module for %s" % x.get("label"),
+            "detail": "The target appears to use %s, but the pack has no dedicated module for it." % x.get("label"),
+            "evidence": [x.get("evidence", "")],
+            "proposed_change": "Add frameworks/%s.md, a modules.json detection rule, and an eval case." % slugify(x.get("label")),
+            "module_hint": x.get("module"),
+        })
+    for x in unknowns.get("languages") or []:
+        entries.append({
+            "kind": "unknown-language",
+            "title": "Add a language module for %s" % x.get("label"),
+            "detail": "Files with .%s extension were found, but no language module covers them." % x.get("extension"),
+            "evidence": [".%s (%d files)" % (x.get("extension"), x.get("files", 0))],
+            "proposed_change": "Add languages/%s.md with sources, sinks, grep patterns and tooling." % slugify(x.get("label")),
+        })
+    for x in unknowns.get("manifests") or []:
+        entries.append({
+            "kind": "new-ecosystem",
+            "title": "Support %s projects" % x.get("label"),
+            "detail": "Found %s, an ecosystem the detector does not currently understand." % x.get("manifest"),
+            "evidence": [x.get("manifest", "")],
+            "proposed_change": "Add detection and a language/framework module for %s." % x.get("label"),
+        })
+    catalog = {t["id"]: t for t in load_tools_index().get("tools", [])}
+    scan = load_json(out / "raw" / "_scan.json", {}) or {}
+    for t in scan.get("tools", []):
+        base = str(t.get("tool", "")).split(":")[0]
+        if not base or base in ("native-grep", "native"):
+            continue
+        if base and base not in catalog and str(t.get("result", "")).startswith("ran"):
+            entries.append({
+                "kind": "new-tool",
+                "title": "Consider %s in the tool catalog" % base,
+                "detail": "The audit ran %s, which is not registered in tools.json." % base,
+                "evidence": ["raw/_tools.tsv"],
+                "proposed_change": "Add a catalog entry with platforms, install hints and consent metadata.",
+            })
+    return entries
+
+
+def parse_review_file(path: Path, target: Path) -> list:
+    text = read_text(path)
+    entries = []
+    data = load_json(path, None)
+    if isinstance(data, dict):
+        for item in data.get("false_positives") or []:
+            entries.append({"kind": "review-false-positive", "title": "Review false positive: %s" % item,
+                            "detail": "A reviewer marked this as a false positive; capture the refutation pattern.",
+                            "evidence": [str(path)], "proposed_change": "Add or refine a module refutation note and an eval trap."})
+        for item in data.get("missed") or []:
+            entries.append({"kind": "review-missed", "title": "Missed issue: %s" % item,
+                            "detail": "A reviewer found an issue the audit missed.",
+                            "evidence": [str(path)], "proposed_change": "Add a seeded eval case and the missing check/module."})
+        for item in data.get("notes") or []:
+            entries.append({"kind": "review-note", "title": str(item), "detail": str(item),
+                            "evidence": [str(path)], "proposed_change": "Review for a module or workflow improvement."})
+        if data.get("new_framework"):
+            entries.append({"kind": "unknown-framework", "title": "Add a module for %s" % data["new_framework"],
+                            "detail": "A reviewer identified a missing framework module.",
+                            "evidence": [str(path)], "proposed_change": "Draft a framework module and detection rule."})
+        if data.get("new_tool"):
+            entries.append({"kind": "new-tool", "title": "Consider %s in the tool catalog" % data["new_tool"],
+                            "detail": "A reviewer identified a useful tool.",
+                            "evidence": [str(path)], "proposed_change": "Add a tools.json entry with platform and consent metadata."})
+        return entries
+    for line in text.splitlines():
+        line = line.strip()
+        if not line:
+            continue
+        low = line.lower()
+        if low.startswith(("fp:", "false positive:")):
+            entries.append({"kind": "review-false-positive", "title": "Review false positive: " + line.split(":", 1)[-1].strip(),
+                            "detail": line, "evidence": [str(path)], "proposed_change": "Capture the refutation and add an eval trap."})
+        elif low.startswith(("missed:", "miss:")):
+            entries.append({"kind": "review-missed", "title": "Missed issue: " + line.split(":", 1)[-1].strip(),
+                            "detail": line, "evidence": [str(path)], "proposed_change": "Add a seeded eval case and the missing check."})
+        else:
+            entries.append({"kind": "review-note", "title": line, "detail": line,
+                            "evidence": [str(path)], "proposed_change": "Review for a module or workflow improvement."})
+    return entries
+
+
+def create_issue(entry: dict) -> tuple:
+    if not which("gh"):
+        return False, "gh is not installed"
+    body = "Generated by the security-audit pack.\n\n" + str(entry.get("detail", "")) + \
+        "\n\nProposed change: " + str(entry.get("proposed_change", "")) + \
+        "\n\nEvidence: " + ", ".join(entry.get("evidence") or [])
+    try:
+        p = subprocess.run(["gh", "issue", "create", "--repo", "recklessfx0/securityaiaudit",
+                            "--title", "[learning] " + str(entry.get("title", "audit improvement")),
+                            "--body", body, "--label", "enhancement"],
+                           capture_output=True, text=True, timeout=60)
+        if p.returncode == 0:
+            return True, (p.stdout or "").strip()
+        return False, (p.stderr or p.stdout or "gh issue create failed").strip()
+    except (OSError, subprocess.SubprocessError) as exc:
+        return False, str(exc)
+
+
+def cmd_learn(args) -> int:
+    target = resolve_target(args)
+    out = find_report_dir(target, args.out)
+    out.mkdir(parents=True, exist_ok=True)
+    protect_dir(out)
+    if args.list:
+        data = load_learning(out)
+        for e in data.get("entries") or []:
+            print("%s  %-24s %s" % (e.get("id"), e.get("kind"), e.get("title")))
+        if not data.get("entries"):
+            print("No learning proposals recorded.")
+        return 0
+
+    entries = []
+    explicit = bool(args.framework or args.language or args.tool or args.approach or args.note or args.review)
+    if args.from_report or not explicit:
+        entries += entries_from_report(out, target)
+    for item in args.framework:
+        entries.append({"kind": "unknown-framework", "title": "Add a module for %s" % item,
+                        "detail": "A new framework was observed: %s." % item,
+                        "evidence": ["manual observation"], "proposed_change": "Draft a framework module and detection rule."})
+    for item in args.language:
+        entries.append({"kind": "unknown-language", "title": "Add a language module for %s" % item,
+                        "detail": "A new language was observed: %s." % item,
+                        "evidence": ["manual observation"], "proposed_change": "Draft a language module and detection rule."})
+    for item in args.tool:
+        entries.append({"kind": "new-tool", "title": "Consider %s in the tool catalog" % item,
+                        "detail": "A new or better audit tool was observed: %s." % item,
+                        "evidence": ["manual observation"], "proposed_change": "Add a tools.json entry with platform and consent metadata."})
+    for item in args.approach:
+        entries.append({"kind": "better-approach", "title": item,
+                        "detail": "A better audit approach or check was observed.", "evidence": ["manual observation"],
+                        "proposed_change": "Review and add it to the relevant module or eval."})
+    for item in args.note:
+        entries.append({"kind": "observation", "title": item, "detail": item,
+                        "evidence": ["manual observation"], "proposed_change": "Review for a module, tool or workflow improvement."})
+    if args.review:
+        rp = Path(args.review)
+        if not rp.is_file():
+            print("error: review file not found: %s" % rp, file=sys.stderr)
+            return 2
+        entries += parse_review_file(rp, target)
+
+    data = write_learning(out, target, entries)
+    if args.json:
+        print(json.dumps(data, indent=2, ensure_ascii=False))
+        return 0
+    print("Learning proposals: %d" % len(data.get("entries") or []))
+    print("Saved: %s" % (out / LEARNING_FILE))
+    print("Saved: %s" % (out / LEARNING_MD))
+    if entries:
+        print("")
+        print("Ask the project owner before reporting anything upstream:")
+        print("  %s" % OFFICIAL_REPO + "/issues")
+        print("  audit.py learn <target> --report --dry-run")
+        print("  audit.py learn <target> --report --yes   # only after explicit approval")
+
+    if args.report:
+        data = load_learning(out)
+        pending = data.get("entries") or []
+        if not pending:
+            print("No learning proposals to report.")
+            return 0
+        print("")
+        print("Upstream reports (%d):" % len(pending))
+        for e in pending:
+            print("  %s  %s" % (e.get("id"), e.get("issue_url")))
+        if args.dry_run:
+            print("Dry run: nothing was posted. Ask the owner, then use --report --yes.")
+            return 0
+        approved = args.yes
+        if not approved and sys.stdin.isatty():
+            try:
+                answer = input("Create these as GitHub issues in %s? [y/N] " % OFFICIAL_REPO).strip().lower()
+            except EOFError:
+                answer = ""
+            approved = answer in ("y", "yes")
+        if not approved:
+            print("Not posted. Re-run with --report --yes after explicit approval.")
+            return 0
+        created = 0
+        for e in pending:
+            ok, result = create_issue(e)
+            if ok:
+                e["issue_created"] = result
+                created += 1
+                print("created: %s" % result)
+            else:
+                print("failed: %s (%s)" % (e.get("id"), result), file=sys.stderr)
+        save_json(out / LEARNING_FILE, data)
+        print("Created %d/%d issue(s)." % (created, len(pending)))
+    return 0
+
+
+def build_summary(out: Path, target: Path, data: dict, val: dict) -> dict:
+    meta = data.get("meta") or {}
+    scan = load_json(out / "raw" / "_scan.json", {}) or {}
+    consent = load_json(out / "raw" / "_consent.json", {}) or {}
+    learning = load_learning(out)
+    coverage = read_text(out / "coverage.md") if (out / "coverage.md").is_file() else ""
+    reviewed = len(re.findall(r"\|\s*(full|skimmed)\s*\|", coverage))
+    not_reviewed = len(re.findall(r"\|\s*not reviewed\s*\|", coverage))
+    counts = {p: sum(1 for f in (data.get("findings") or []) if isinstance(f, dict) and f.get("priority") == p)
+              for p in PRIORITIES}
+    return {
+        "schema": 1,
+        "generated": iso_now(),
+        "target": str(target),
+        "mode": meta.get("mode"),
+        "commit": meta.get("commit"),
+        "status": meta.get("status"),
+        "findings": counts,
+        "finding_total": sum(counts.values()),
+        "validation": {"errors": val.get("errors", []), "warnings": val.get("warnings", []),
+                       "verdict": val.get("verdict")},
+        "coverage": {"reviewed": reviewed, "not_reviewed": not_reviewed},
+        "tools": {"approved": consent.get("approved", []), "declined": consent.get("declined", []),
+                   "not_installed": consent.get("not_installed", []),
+                   "network_allowed": consent.get("network_allowed", False),
+                   "ran": [t.get("tool") for t in scan.get("tools", []) if str(t.get("result", "")).startswith("ran")]},
+        "learning": {"count": len(learning.get("entries") or []),
+                      "entries": [{"id": e.get("id"), "title": e.get("title"), "kind": e.get("kind"),
+                                   "issue_url": e.get("issue_url")} for e in learning.get("entries") or []]},
+        "report": "REPORT.md",
+        "paths": {"report": str(out / "REPORT.md"), "findings": str(out / "findings.json"),
+                  "coverage": str(out / "coverage.md"), "learning": str(out / LEARNING_MD),
+                  "raw": str(out / "raw")},
+    }
+
+
+def cmd_finish(args) -> int:
+    target = resolve_target(args)
+    out = find_report_dir(target, args.out)
+    data = load_json(out / "findings.json", None)
+    if not isinstance(data, dict):
+        print("error: %s/findings.json not found or invalid; run init and the audit first" % out, file=sys.stderr)
+        return 2
+    target = resolve_report_target(out, data, target)
+    val = validate_findings(data, target, out, strict=False)
+    if val["errors"] and not args.force:
+        for e in val["errors"]:
+            print("ERROR: " + e)
+        print("finish: validation failed; fix the errors or use --force", file=sys.stderr)
+        return 1
+    if not args.no_learn:
+        entries = entries_from_report(out, target)
+        write_learning(out, target, entries)
+    render_all(out, data, write_report=True)
+    render_coverage_from_scan(out)
+    summary = build_summary(out, target, data, val)
+    save_json(out / "summary.json", summary)
+    if args.json:
+        print(json.dumps(summary, indent=2, ensure_ascii=False))
+        return 0
+    print("Audit package finished: %s" % out)
+    print("Report:    %s" % (out / "REPORT.md"))
+    print("Summary:   %s" % (out / "summary.json"))
+    print("Findings:  %s" % "  ".join("%s:%d" % (p, summary["findings"][p]) for p in PRIORITIES))
+    print("Coverage:  %d reviewed, %d not reviewed" % (summary["coverage"]["reviewed"], summary["coverage"]["not_reviewed"]))
+    print("Tools:     %d approved, %d declined, %d not installed" % (
+        len(summary["tools"]["approved"]), len(summary["tools"]["declined"]), len(summary["tools"]["not_installed"])))
+    print("Learning:  %d proposal(s) — %s" % (summary["learning"]["count"], out / LEARNING_MD))
+    if (data.get("meta") or {}).get("status") != "final":
+        print("WARNING: meta.status is not 'final'. Set it to final after human review, then run validate --strict.")
+    if summary["learning"]["count"]:
+        print("Upstream:  ask the owner, then run: audit.py learn <target> --report")
+        print("Official repo: %s" % OFFICIAL_REPO)
+    print("Review:    open REPORT.md, coverage.md, summary.json and learning.md")
     return 0
 
 
@@ -2332,6 +3212,8 @@ def cmd_status(args) -> int:
     data = load_json(out / "findings.json", None)
     inv = load_json(out / "inventory.json", {}) or {}
     scan = load_json(out / "raw" / "_scan.json", {}) or {}
+    consent = load_json(out / "raw" / "_consent.json", {}) or {}
+    learning = load_learning(out)
     coverage = read_text(out / "coverage.md") if (out / "coverage.md").is_file() else ""
     if data is None:
         result = {"initialised": False, "out": str(out), "next": "audit.py init %s --mode standard" % target}
@@ -2364,7 +3246,11 @@ def cmd_status(args) -> int:
     elif state.get("mode") in ("standard", "deep") and (out / "threat-model.md").is_file() and "<system>" in read_text(out / "threat-model.md"):
         next_steps.append("fill threat-model.md (STRIDE on the top 3 assets)")
     if not scan:
-        next_steps.append("python3 %s scan --offline" % Path(__file__).as_posix())
+        next_steps.append("show the tool plan (`audit.py scan --plan`), ask the owner, then run --native-only or --run --tools <ids>")
+    if learning.get("entries"):
+        next_steps.append("review learning.md; ask the owner whether to report proposals upstream")
+    if findings:
+        next_steps.append("use `audit.py finish` to validate, learn, render and save the final package")
     if not findings:
         next_steps.append("audit the risk-ranked components, then record findings with new-finding")
     if val["errors"]:
@@ -2385,6 +3271,9 @@ def cmd_status(args) -> int:
         "errors": val["errors"], "warnings": val["warnings"],
         "coverage": {"reviewed": reviewed, "not_reviewed": not_reviewed},
         "tools_ran": len(tools_ran), "scanner_files": scan.get("files", 0),
+        "tools": {"approved": consent.get("approved", []), "declined": consent.get("declined", []),
+                   "not_installed": consent.get("not_installed", [])},
+        "learning": len(learning.get("entries") or []),
         "report_stale": stale, "missing_finding_md": missing_md,
         "next": next_steps,
     }
@@ -2398,6 +3287,9 @@ def cmd_status(args) -> int:
         len(val["errors"]), len(val["warnings"]), " - FAIL" if val["errors"] else ""))
     print("Coverage: %d reviewed row(s), %d not reviewed" % (reviewed, not_reviewed))
     print("Scanners: %d tool(s) with output, %d file(s) swept" % (len(tools_ran), scan.get("files", 0)))
+    if consent:
+        print("Tool consent: %d approved, %d declined" % (len(consent.get("approved") or []), len(consent.get("declined") or [])))
+    print("Learning: %d proposal(s)" % len(learning.get("entries") or []))
     if stale:
         print("Stale: " + "; ".join(stale))
     if missing_md:
@@ -2431,7 +3323,7 @@ def build_parser():
     parser = argparse.ArgumentParser(
         prog="audit.py",
         description="Executable toolkit for the security-audit pack (Python 3.8+, stdlib only).",
-        epilog="Start with `modules`, then `init`, `scan`, `new-finding`, `validate`, `render`, `status`.")
+        epilog="Start with `modules` and `tools`, then `init`, `scan --plan`, `new-finding`, `validate`, `finish`, `learn`.")
     parser.add_argument("--version", action="version", version="audit.py " + VERSION)
     sub = parser.add_subparsers(dest="command", required=True)
 
@@ -2446,18 +3338,32 @@ def build_parser():
     p.add_argument("--mode", default="standard", choices=MODES)
     p.set_defaults(func=cmd_modules)
 
+    p = sub.add_parser("tools", help="list the optional cross-platform tool catalog")
+    p.add_argument("--json", action="store_true", help="machine-readable catalog")
+    p.add_argument("--markdown", action="store_true", help="markdown table for docs")
+    p.add_argument("--consent", action="store_true", help="print the consent guidance")
+    p.add_argument("--category", default="", help="filter by category")
+    p.add_argument("--auto-only", action="store_true", help="only tools wired into scan")
+    p.add_argument("--installed", action="store_true", help="only tools installed on this machine")
+    p.add_argument("--all-platforms", action="store_true", help="do not filter by the current OS")
+    p.set_defaults(func=cmd_tools)
+
     p = sub.add_parser("init", help="scaffold the report directory (idempotent)")
     add_common(p)
     p.add_argument("--mode", default="standard", choices=MODES)
     p.add_argument("--force", action="store_true", help="back up findings.json and replace generated files")
     p.set_defaults(func=cmd_init)
 
-    p = sub.add_parser("scan", help="run installed scanners + built-in regex sweeps")
+    p = sub.add_parser("scan", help="run built-in sweeps and, with consent, installed scanners")
     add_common(p)
     p.add_argument("--offline", action="store_true", default=True, help="skip every network step (default: on)")
     p.add_argument("--online", dest="offline", action="store_false", help="allow tools that call package registries/advisory services")
     p.add_argument("--native-only", action="store_true", help="only built-in regex sweeps (fast, no external tools)")
-    p.add_argument("--only", default="", help="comma-separated tool names to run")
+    p.add_argument("--plan", action="store_true", help="show the optional tool plan and exit (no execution)")
+    p.add_argument("--run", action="store_true", help="run approved applicable tools; prompts in a TTY")
+    p.add_argument("--yes", action="store_true", help="explicitly approve all applicable external tools")
+    p.add_argument("--tools", default="", help="comma-separated tool ids to approve and run")
+    p.add_argument("--only", default="", help="alias of --tools")
     p.add_argument("--timeout", type=int, default=300, help="per-tool timeout in seconds (default 300)")
     p.add_argument("--update-coverage", action="store_true", help="replace the tool table in coverage.md")
     p.set_defaults(func=cmd_scan)
@@ -2506,6 +3412,27 @@ def build_parser():
     add_common(p)
     p.add_argument("--base", default="HEAD", help="git base (default HEAD; use origin/main for a PR)")
     p.set_defaults(func=cmd_diff)
+
+    p = sub.add_parser("learn", help="record audit learnings and propose upstream improvements")
+    add_common(p)
+    p.add_argument("--from-report", action="store_true", help="extract unknown stacks/tools from the report")
+    p.add_argument("--framework", action="append", default=[], help="new/unknown framework (repeatable)")
+    p.add_argument("--language", action="append", default=[], help="new/unknown language (repeatable)")
+    p.add_argument("--tool", action="append", default=[], help="new/unknown tool (repeatable)")
+    p.add_argument("--approach", action="append", default=[], help="better approach or check (repeatable)")
+    p.add_argument("--note", action="append", default=[], help="free-form observation (repeatable)")
+    p.add_argument("--review", default=None, help="review feedback file (JSON or text)")
+    p.add_argument("--list", action="store_true", help="list recorded learnings and exit")
+    p.add_argument("--report", action="store_true", help="print/prepare upstream issue reports")
+    p.add_argument("--dry-run", action="store_true", help="only print issue URLs; never post")
+    p.add_argument("--yes", action="store_true", help="explicitly allow creating issues via gh")
+    p.set_defaults(func=cmd_learn)
+
+    p = sub.add_parser("finish", help="validate, learn, render, and save the final report package")
+    add_common(p)
+    p.add_argument("--no-learn", action="store_true", help="do not extract learning proposals")
+    p.add_argument("--force", action="store_true", help="render even if validation has errors")
+    p.set_defaults(func=cmd_finish)
 
     p = sub.add_parser("status", help="show progress and the next command")
     add_common(p)

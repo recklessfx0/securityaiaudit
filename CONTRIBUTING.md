@@ -64,6 +64,26 @@ The eval suite is how we know the auditor works.
 - Redact or filter secret output; never print full secrets.
 - Exclude the pack, reports, and agent-tooling directories from target scans.
 
+### A tool catalog entry
+
+Add the tool to `security-audit/tooling/tools.json` only if it is genuinely useful, cross-platform or clearly
+platform-scoped, and can be run read-only or with a clear network/active warning. Include:
+
+- `platforms` (Windows/Linux/macOS actually supported);
+- `install` hints for each platform (never auto-install);
+- `risk` (`read-only`, `network`, or `active`) and `network`;
+- a safe example command;
+- upstream URL and the modules it supports.
+
+If the tool is wired into `audit.py scan`, set `auto: true` and add the implementation. Otherwise leave it
+manual. Update `security-audit/tooling/tools.md` if the category guidance changes.
+
+### The learning loop
+
+`security-audit/learning/` holds the proposal/module/review templates. `audit.py learn` writes proposals into
+the **report directory**, never into the pack. Improve the templates if you find a better structure, and make
+sure `check-pack.py` validates anything new you reference.
+
 ### Documentation
 
 Typos, clearer examples, translations, and workflow improvements are welcome. Keep the README accurate:
@@ -75,7 +95,9 @@ installation paths, command names, and output filenames are part of the contract
 - [ ] `python3 security-audit/tooling/check-pack.py` passes.
 - [ ] `python3 security-audit/tooling/test_audit.py` passes.
 - [ ] New modules are registered in `modules.json` and listed in `README.md`.
+- [ ] New tools are registered in `tools.json`; auto tools have a working implementation.
 - [ ] New eval cases have an `expected.json` entry and no hint comments.
+- [ ] `security-audit/SKILL.md` and the harness adapters still point to the same workflow.
 - [ ] No real secrets, private data, or third-party proprietary code.
 - [ ] Docs and examples are updated if the CLI or output contract changed.
 - [ ] Shell scripts keep LF line endings.

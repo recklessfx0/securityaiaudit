@@ -11,6 +11,13 @@
 - **Dynamic testing performed**: yes/no (targets, window, rate limits)
 - **Tools run**: name+version (see `coverage.md` and `raw/_tools.tsv`) · **Not available**: …
 
+## Audit basis and consent
+- **Scope** / **Out of scope**:
+- **Dynamic testing**: yes/no; authorised target and window if yes.
+- **Tool consent** (`raw/_consent.json`): approved external tools · declined · not installed.
+- **Network for scanners**: allowed / not allowed (default: not allowed).
+- **Built-in sweeps**: always run; no external tool required.
+
 ## 1. Executive summary
 3–6 sentences, plain language, in the owner's language. Overall posture (Critical/High/Medium/Low), top 3 risks, what to do first this week.
 
@@ -49,6 +56,14 @@ What was reviewed fully / partially / not at all (see `coverage.md`). Required s
 
 ## 9. Remediation roadmap
 0–48 h (rotate secrets, patch P0) · 7 days (P1) · 30 days (P2) · backlog (P3) · systemic improvements (CI scanners, central authz, CSP, tests).
+
+## 10. Learning and improvement opportunities
+Proposals for the audit pack (unknown stacks, new tools, better approaches, review feedback). This is not
+target risk. Full details are in `learning.md`; report upstream only with the owner's explicit consent.
+
+## 11. Artefacts and verification
+`findings.json`, `findings/F-###.md`, `inventory.md`/`inventory.json`, `coverage.md`, `threat-model.md`,
+`raw/`, `summary.json`, `learning.md`/`learning.json`. Run `audit.py validate --strict` before handoff.
 
 ## Appendix A — Methodology and tools
 DISCOVER → TRACE → REFUTE → RATE → FIX; scanner output is a hypothesis, never a finding by itself.

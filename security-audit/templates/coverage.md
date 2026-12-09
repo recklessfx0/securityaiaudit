@@ -13,8 +13,16 @@ Target: `<path>` · Mode: `<triage|standard|deep|diff|llm|config>` · Date: `<YY
 <!-- tools:start -->
 | Tool | Result | Version | Raw output | Notes |
 |---|---|---|---|---|
-| (not run yet) | - | - | - | run `audit.py scan` and then `scan --update-coverage` |
+| (not run yet) | - | - | - | run `audit.py scan --plan`, ask the owner, then `--run --tools ...` or `--native-only` |
 <!-- tools:end -->
+
+## Tool consent
+
+- Approved by owner (`raw/_consent.json`):
+- Declined:
+- Not installed:
+- Network allowed for scanners: no by default.
+- Built-in sweeps always run; external tools are optional.
 
 ## ASVS 5.0 L2 chapter matrix
 

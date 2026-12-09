@@ -9,10 +9,10 @@ The seeded files carry **no hint comments** — the answer key lives only in `ex
    AUDIT="python3 security-audit/tooling/audit.py"
    $AUDIT modules security-audit/evals/seeded
    $AUDIT init security-audit/evals/seeded --mode standard
-   $AUDIT scan security-audit/evals/seeded --offline
+   $AUDIT scan security-audit/evals/seeded --native-only
    # audit, record with new-finding, then:
    $AUDIT validate security-audit/evals/seeded
-   $AUDIT render security-audit/evals/seeded
+   $AUDIT finish security-audit/evals/seeded
    ```
 3. Score: `python3 security-audit/evals/score.py security-audit/evals/seeded/security-audit-report/findings.json`
    (add `--json` for machine-readable output; exit code 0 = PASS). If you copied `seeded/` elsewhere, point the score script at that copy's `security-audit-report/findings.json`.

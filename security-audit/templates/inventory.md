@@ -37,6 +37,11 @@
 - Risky files:
 - CI/CD / build:
 
+## Unknown / unsupported stack
+
+- Languages/frameworks/ecosystems with no dedicated module:
+- Run `audit.py learn --from-report` to draft a module/issue proposal; ask the owner before reporting.
+
 ## Assets
 
 | Asset | Why it matters | Where it lives |

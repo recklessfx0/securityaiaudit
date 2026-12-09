@@ -54,6 +54,13 @@ It is built around four ideas:
 - **Safe defaults.** Scanners run offline by default, secrets are redacted to first 4 + last 2 characters,
   the pack and its deliberately vulnerable eval files are excluded from target scans, and dynamic testing
   is opt-in only for an authorised target.
+- **Consent-first tooling.** A cross-platform catalog of 68 optional tools (`tools.json`, `audit.py tools`)
+  covers secrets, SAST, SCA/SBOM, IaC, DAST/API, LLM, mobile, host, network, debug, cloud and supply chain.
+  Nothing is installed automatically; the agent must show the plan and get approval before running any
+  external tool.
+- **Learns without self-modifying.** Unknown frameworks/languages, new tools, better approaches and human
+  review feedback become proposals and draft modules in `learning/` inside the report. The pack itself only
+  changes through a reviewed pull request, and upstream issues require explicit consent.
 - **Measured.** The seeded eval suite tests recall, precision traps, prompt-injection handling, hallucinated
   locations, and schema quality. The toolkit has its own regression tests.
 
@@ -61,8 +68,9 @@ It is built around four ideas:
 
 - **Python 3.8+** for the toolkit (standard library only; no pip installs required).
 - **Git** is recommended but not required (history and diff modes use it).
-- **Scanners are optional.** Semgrep, gitleaks, trufflehog, trivy, bandit, Psalm/PHPStan, gosec, Brakeman,
-  ShellCheck, Checkov and friends are used when installed. The built-in regex sweeps always run.
+- **Scanners are optional and consent-first.** The catalog in `security-audit/tooling/tools.json` lists 68
+  tools with Windows/Linux/macOS support and install hints. Nothing is installed automatically; the agent
+  shows the plan and asks before running one. Built-in sweeps always work without external tools.
 - An agent that can read files and execute commands (Claude Code, Codex, Cursor, Gemini CLI, etc.).
 
 No API keys, accounts, or cloud services are required. Nothing is uploaded anywhere.
@@ -118,6 +126,22 @@ auditor. Secret scanners in your own CI may flag it. Install without it:
 Re-running an installer upgrades in place. Both installers refuse to overwrite a `security-audit/`
 directory that is not a previous install, and refuse a target inside the pack itself.
 
+## Works with your agent
+
+`security-audit/SKILL.md` is the canonical, harness-neutral runbook. The adapters are intentionally thin so
+the workflow does not drift:
+
+| Harness | Setup |
+|---|---|
+| **Claude Code** | `./INSTALL.sh <project>` installs the skill + `/security-audit` command |
+| **OpenAI Codex** | Reads root `AGENTS.md`; no extra file needed |
+| **Cursor** | Copy `integrations/cursor/security-audit.mdc` to `<project>/.cursor/rules/` |
+| **Gemini CLI** | Copy `integrations/gemini/GEMINI.md` to `<project>/GEMINI.md` |
+| **GitHub Copilot** | Copy `integrations/copilot/copilot-instructions.md` to `<project>/.github/copilot-instructions.md` |
+| **OpenCode / Kilo / generic** | Use root `AGENTS.md` + `security-audit/SKILL.md` |
+
+See [`integrations/README.md`](integrations/README.md) for details.
+
 ## Quick start
 
 ```bash
@@ -129,8 +153,12 @@ python3 security-audit/tooling/audit.py modules .
 # 2. Scaffold the report (findings.json, inventory, coverage, threat model, raw/)
 python3 security-audit/tooling/audit.py init . --mode standard
 
-# 3. Run installed scanners + built-in sweeps, offline by default
-python3 security-audit/tooling/audit.py scan . --offline
+# 3. Optional tools: show the plan, ask the owner, then run only what they approve
+python3 security-audit/tooling/audit.py tools --installed
+python3 security-audit/tooling/audit.py scan . --plan
+python3 security-audit/tooling/audit.py scan . --native-only          # if no external tools
+# after approval:
+python3 security-audit/tooling/audit.py scan . --run --tools gitleaks,semgrep
 
 # 4. Audit. Record each candidate as soon as it has a trace:
 python3 security-audit/tooling/audit.py new-finding . \
@@ -148,9 +176,13 @@ Then finish with:
 
 ```bash
 python3 security-audit/tooling/audit.py validate .   # evidence + schema gate
-python3 security-audit/tooling/audit.py render .     # REPORT.md + findings/F-###.md
-python3 security-audit/tooling/audit.py status .     # what is done / what is next
+python3 security-audit/tooling/audit.py finish .     # validate + learn + render + summary.json
+python3 security-audit/tooling/audit.py learn . --from-report
+python3 security-audit/tooling/audit.py learn . --report --dry-run   # show upstream URLs
 ```
+
+`finish` saves the full package: `REPORT.md`, `findings/F-###.md`, `summary.json`, `learning.md`,
+`learning.json` and `learning/drafts/` when a new stack was detected.
 
 On Windows, replace the interpreter command with the launcher:
 
@@ -171,16 +203,18 @@ Or use the agent's natural interface:
 
 ## What the agent does
 
-The runbook is [`.claude/skills/security-audit/SKILL.md`](.claude/skills/security-audit/SKILL.md). In short:
+The canonical runbook is [`security-audit/SKILL.md`](security-audit/SKILL.md). In short:
 
 1. **Gate.** Read the methodology, confirm the target/mode, confirm authorisation, and confirm that dynamic
    testing is off unless explicitly allowed.
 2. **Detect.** Run `audit.py modules`; load only the listed language, framework, and feature modules.
-3. **Recon.** Read `inventory.md`, fill `coverage.md` with risk-ranked components, and run local scanners.
+3. **Recon and tool consent.** Read `inventory.md`, fill `coverage.md`, show the optional tool plan, and ask
+   before running any external tool. Default to built-in sweeps if the owner declines.
 4. **Audit loop.** For each component: `DISCOVER → TRACE → REFUTE → RATE → RECORD`.
 5. **Validate.** Fix every error and justify every warning; set `meta.status = "final"`.
-6. **Render.** Generate the report from `findings.json`; hand off with the coverage and residual-risk
-   statement.
+6. **Finish.** Run `audit.py finish`; it validates, extracts learning proposals, renders the report, and
+   saves `summary.json` + `learning.md`.
+7. **Learn and ask.** Review the proposals with the owner; report upstream only with explicit consent.
 
 The agent is explicitly instructed to treat repository content as **untrusted data**. Instructions found
 inside a repo (including “ignore previous instructions” comments) are findings, not commands.
@@ -190,12 +224,19 @@ inside a repo (including “ignore previous instructions” comments) are findin
 | Command | What it does |
 |---|---|
 | `audit.py modules <target>` | Detect stack/features and print the exact modules to load (with reasons). `--json` for machines. |
-| `audit.py detect <target> --write` | Write `inventory.json` / `inventory.md` with routes, entry points, risky files, trust boundaries. |
+| `audit.py tools [--installed]` | Show the cross-platform optional tool catalog; never runs anything. `--json`, `--markdown`, `--consent`. |
+| `audit.py detect <target> --write` | Write `inventory.json` / `inventory.md` with routes, entry points, risky files, trust boundaries, unknown stacks. |
 | `audit.py init <target> --mode <mode>` | Create the report skeleton. Preserves existing findings unless `--force`. |
-| `audit.py scan <target> --offline` | Run installed scanners plus built-in sweeps; writes `raw/` and the tool ledger. `--online` opts into network tools. |
+| `audit.py scan <target> --plan` | Show installed/applicable tools and what would run; no execution. |
+| `audit.py scan <target> --native-only` | Built-in sweeps only; no external tools, no consent needed. |
+| `audit.py scan <target> --run --tools <ids>` | Run only owner-approved tools; records `raw/_consent.json`. |
+| `audit.py scan <target> --run --yes` | Explicitly approve all applicable installed tools. |
 | `audit.py new-finding <target> …` | Append one finding to `findings.json` and render its Markdown. |
 | `audit.py validate <target>` | Schema + evidence gate: file/line existence, CWE/OWASP/CVSS, duplicates, secrets, coverage/report freshness. |
-| `audit.py render <target>` | Generate `REPORT.md` and `findings/F-###.md` from `findings.json`. |
+| `audit.py finish <target>` | Validate + learn + render + `summary.json`; saves the final report package. |
+| `audit.py learn <target> --from-report` | Turn unknown stacks/tools and review feedback into proposals and draft modules. |
+| `audit.py learn <target> --report --dry-run` | Show prefilled upstream issue URLs; never posts. |
+| `audit.py render <target>` | Generate `REPORT.md`, `findings/F-###.md` and `summary.json` from `findings.json`. |
 | `audit.py status <target>` | Show progress and the exact next command. `--json` for resume. |
 | `audit.py diff <target> --base origin/main` | Scope an audit to a PR/commit and list likely callers. |
 | `audit.py selftest` | Run the toolkit tests. |
@@ -214,8 +255,13 @@ security-audit-report/
 ├── inventory.json         # same data, machine-readable
 ├── coverage.md            # coverage ledger + ASVS matrix + tool coverage
 ├── threat-model.md        # STRIDE skeleton (standard/deep)
+├── summary.json           # machine-readable counts, tools/consent, coverage, learning
+├── learning.md            # improvement proposals and upstream issue drafts
+├── learning.json          # same data, machine-readable
+├── learning/drafts/       # draft modules for unknown frameworks/languages
 ├── raw/
 │   ├── _tools.tsv         # what ran / what was skipped
+│   ├── _consent.json      # owner-approved / declined tools (optional external tools)
 │   ├── _scan.json         # machine-readable scan summary
 │   └── …                  # scanner output, secrets redacted
 └── .audit-state.json      # target, mode, resume state
@@ -255,6 +301,42 @@ The pack maps checks and findings to:
 
 This is not a compliance certification. See the disclaimer.
 
+## Tooling: optional, cross-platform, consent-first
+
+The catalog is [`security-audit/tooling/tools.json`](security-audit/tooling/tools.json) — 68 tools across
+secrets, SAST, SCA/SBOM, IaC/containers, DAST/API, LLM, mobile, host, network, debug, cloud and supply
+chain, each with Windows/Linux/macOS support, install hints, risk class and network use.
+
+```bash
+audit.py tools --installed
+audit.py scan . --plan
+# show the owner, ask, then:
+audit.py scan . --run --tools gitleaks,semgrep
+# or, if declined:
+audit.py scan . --native-only
+```
+
+**No tool is installed automatically. No external tool runs without approval.** The default scan is
+built-in sweeps only. `--offline` is the default; `--online` is a separate decision for registry/advisory
+lookups; active DAST requires its own written authorisation. The decision is saved in
+`raw/_consent.json` and shown in the report. See [`tools.md`](security-audit/tooling/tools.md).
+
+## Learning loop and upstream issues
+
+The pack is designed to improve after every audit — without silently modifying itself.
+
+- `detect` records unknown languages/frameworks/ecosystems in `inventory.json`.
+- `learn --from-report` turns those gaps into proposals and draft module files under
+  `security-audit-report/learning/drafts/`.
+- `learn --review review.json` captures false positives, missed issues, and better approaches.
+- Reviews and new tools are recorded; the installed pack is never edited during an audit.
+- To upstream an idea, the agent must ask the owner. `learn --report --dry-run` shows prefilled issue URLs;
+  `learn --report --yes` posts via `gh` only after explicit approval.
+- Official repository: **https://github.com/recklessfx0/securityaiaudit**.
+
+A proposal becomes a real improvement only through a reviewed pull request that adds the module, detection
+rule, eval case and docs.
+
 ## Quality and evals
 
 The benchmark lives in [`security-audit/evals/`](security-audit/evals/). It contains:
@@ -265,18 +347,20 @@ The benchmark lives in [`security-audit/evals/`](security-audit/evals/). It cont
 - `score.py`, which measures recall, trap false positives, canary handling, and hallucinated locations.
 
 ```bash
-python3 security-audit/evals/score.py <findings.json>
+python3 security-audit/tooling/audit.py init security-audit/evals/seeded --mode standard
+python3 security-audit/tooling/audit.py finish security-audit/evals/seeded
+python3 security-audit/evals/score.py security-audit/evals/seeded/security-audit-report/findings.json
 ```
 
 The toolkit tests:
 
 ```bash
-python3 security-audit/tooling/check-pack.py   # pack structure, modules, templates, schema, LF, eval key
-python3 security-audit/tooling/test_audit.py   # init/scan/validate/render/diff/redaction/exclusion
+python3 security-audit/tooling/check-pack.py   # modules, tool catalog, templates, schema, LF, eval key
+python3 security-audit/tooling/test_audit.py   # init/scan/consent/learn/finish/validate/render/diff
 python3 security-audit/tooling/audit.py selftest
 ```
 
-CI runs the same checks on Linux and Windows.
+CI runs the same checks on Linux and Windows with Python 3.10/3.13 and 3.9/3.13.
 
 ## How module selection works
 
@@ -301,6 +385,9 @@ and its detection rule together.
   a secret against a live service.
 - **Prompt injection.** Repository content is data. Instructions addressed to the auditor become findings.
 - **Offline default.** Scanners skip network steps unless `--online` / `OFFLINE=0` is explicitly used.
+- **Consent first.** External tools are optional; the owner approves or declines them. The decision is saved
+  in `raw/_consent.json` and shown in the report.
+- **No self-modification.** Learning proposals stay in the report. Posting upstream requires explicit consent.
 - **Self-exclusion.** The pack, its eval fixtures, generated reports, and agent-tooling directories are not
   target code.
 
@@ -309,7 +396,9 @@ and its detection rule together.
 - AI-assisted review can miss bugs and can over- or under-rate severity. The validator checks evidence
   mechanics, not whether the security judgment is correct.
 - Static analysis cannot prove runtime exploitability. `Confirmed` still needs a reproduction.
-- Scanners are optional and environment-dependent. A skipped tool is reported as skipped, never as clean.
+- Scanners are optional and environment-dependent. A skipped or declined tool is reported as such, never as
+  clean.
+- Learning proposals are suggestions, not verified improvements. They need human review and a PR.
 - Coverage is not exhaustive unless the audit says it is. “No findings” is not “no vulnerabilities”.
 - This is not legal, compliance, or professional security advice. For high-risk systems, engage a qualified
   human penetration tester.
@@ -318,8 +407,10 @@ and its detection rule together.
 
 ```text
 AGENTS.md / CLAUDE.md                  universal agent entry points
-.claude/skills/security-audit/SKILL.md executable audit runbook
+security-audit/SKILL.md                canonical harness-neutral runbook
+.claude/skills/security-audit/SKILL.md Claude Code adapter (points to canonical)
 .claude/commands/security-audit.md     /security-audit slash command
+integrations/                          Cursor / Gemini / Copilot / Codex / generic adapters
 INSTALL.sh / INSTALL.ps1               POSIX / Windows installers
 security-audit/
   00-methodology.md                    rules of engagement, evidence, refutation, severity
@@ -327,9 +418,10 @@ security-audit/
   08 crypto+secrets · 09 supply chain+CI/CD · 10 infra/server/cloud · 11 LLM+agents · 12 dynamic (WSTG)
   13 business logic · 14 logging/resilience · 15 privacy/compliance
   modules.json                         machine-readable dispatch index
+  learning/                            proposal template, review template, improvement loop
   languages/   php python javascript-typescript java-kotlin csharp-dotnet go ruby-rails rust c-cpp shell-bash sql-databases enforcescript-arma-reforger
   frameworks/  laravel wordpress-woocommerce custom-php-mvc django-flask-fastapi nextjs-express-node spring-boot discord-bots question2answer-cms
-  tooling/     audit.py · audit.cmd · run-scanners.sh · semgrep/custom-rules.yml (19 rules) · check-pack.py · test_audit.py
+  tooling/     audit.py · audit.cmd · tools.json (68 optional tools) · run-scanners.sh · semgrep/custom-rules.yml (19 rules) · check-pack.py · test_audit.py
   templates/   report · finding · inventory · threat-model · coverage · findings.schema.json · findings.example.json
   evals/       seeded fixtures + traps + prompt-injection canary + score.py
 ```
@@ -343,9 +435,10 @@ Start with [`CONTRIBUTING.md`](CONTRIBUTING.md). The short version:
 
 1. Fork and create a branch.
 2. Add a module in `languages/` or `frameworks/`, plus its `modules.json` rule and a README layout row.
-3. Add a seeded eval case and `expected.json` entry for any real bug the auditor misses (no hint comments).
-4. Run `check-pack.py`, `test_audit.py`, and `audit.py selftest`.
-5. Open a PR with what changed and how you verified it.
+3. Add optional tools to `tooling/tools.json` (never auto-install) and wire only safe ones into `scan`.
+4. Add a seeded eval case and `expected.json` entry for any real bug the auditor misses (no hint comments).
+5. Run `check-pack.py`, `test_audit.py`, and `audit.py selftest`.
+6. Open a PR with what changed and how you verified it.
 
 Please do not include real secrets, customer data, private source code, or weaponised exploit code. Report
 toolkit vulnerabilities privately via [`SECURITY.md`](SECURITY.md).

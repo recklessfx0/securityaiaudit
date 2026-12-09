@@ -1,0 +1,13 @@
+{
+  "false_positives": [
+    "F-002 — the framework escapes output in this context (verified in template engine docs)"
+  ],
+  "missed": [
+    "IDOR in /api/invoices/:id — the audit only checked the list endpoint"
+  ],
+  "notes": [
+    "The project uses a custom router; add a router-specific entry-point extractor."
+  ],
+  "new_framework": "Phoenix (Elixir)",
+  "new_tool": "sobelow"
+}

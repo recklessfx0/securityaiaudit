@@ -40,10 +40,15 @@ def main(argv):
             if not exists(f"security-audit/{ref}"):
                 errors.append(f"{doc} references missing module security-audit/{ref}")
     numbered = sorted(f for f in os.listdir(pack) if re.match(r"\d\d-.*\.md$", f))
-    skill = read(".claude/skills/security-audit/SKILL.md")
+    skill = read("security-audit/SKILL.md") if exists("security-audit/SKILL.md") else ""
+    if not skill:
+        errors.append("security-audit/SKILL.md is missing (canonical harness-neutral runbook)")
+    adapter = read(".claude/skills/security-audit/SKILL.md")
+    if "security-audit/SKILL.md" not in adapter:
+        errors.append(".claude/skills/security-audit/SKILL.md must point to the canonical security-audit/SKILL.md")
     for f in numbered:
         if f not in skill:
-            errors.append(f"module {f} is never named in SKILL.md (the agent will not load it)")
+            errors.append(f"module {f} is never named in security-audit/SKILL.md (the agent will not load it)")
 
     # 2. modules.json exists, parses, points at real files, and covers every module
     try:
@@ -108,6 +113,55 @@ def main(argv):
         errors.append(f"README says {m.group(1)} semgrep rules, custom-rules.yml has {len(ids)}")
     if "\t" in rules:
         errors.append("custom-rules.yml contains tabs (invalid YAML indentation)")
+
+    # 4b. Optional cross-platform tool catalog
+    tools_md = read("security-audit/tooling/tools.md") if exists("security-audit/tooling/tools.md") else ""
+    try:
+        catalog = json.loads(read("security-audit/tooling/tools.json"))
+    except (OSError, ValueError) as e:
+        errors.append(f"security-audit/tooling/tools.json: invalid or missing ({e})")
+        catalog = {}
+    if catalog:
+        tools = catalog.get("tools") or []
+        ids = [t.get("id") for t in tools]
+        if len(ids) != len(set(ids)):
+            errors.append("tools.json: duplicate tool ids")
+        platforms = {"windows", "linux", "macos"}
+        categories = set(catalog.get("categories") or [])
+        for t in tools:
+            tid = t.get("id") or "?"
+            for key in ("name", "category", "description", "platforms", "binary", "auto", "network",
+                        "risk", "output", "command", "install", "url"):
+                if key not in t:
+                    errors.append(f"tools.json {tid}: missing '{key}'")
+            if not set(t.get("platforms") or []) <= platforms:
+                errors.append(f"tools.json {tid}: unknown platform")
+            if categories and t.get("category") not in categories:
+                errors.append(f"tools.json {tid}: category {t.get('category')!r} not in categories")
+            for mod in t.get("modules") or []:
+                if not exists("security-audit/" + mod):
+                    errors.append(f"tools.json {tid}: module {mod!r} does not exist")
+            for p in ("windows", "linux", "macos"):
+                if p not in (t.get("install") or {}):
+                    errors.append(f"tools.json {tid}: install hints missing {p!r}")
+        if "tools.json" not in tools_md:
+            errors.append("security-audit/tooling/tools.md does not reference tools.json")
+        if "audit.py tools" not in tools_md:
+            errors.append("security-audit/tooling/tools.md does not document `audit.py tools`")
+        if not catalog.get("consent", {}).get("required"):
+            errors.append("tools.json: consent.required must be true")
+
+    # 4c. Learning loop and harness adapters
+    for rel in ("security-audit/learning/README.md", "security-audit/learning/module-template.md",
+                "security-audit/learning/review-template.json", "integrations/README.md",
+                "integrations/cursor/security-audit.mdc", "integrations/gemini/GEMINI.md",
+                "integrations/copilot/copilot-instructions.md", "integrations/codex/README.md"):
+        if not exists(rel):
+            errors.append(f"missing {rel}")
+    for rel in ("integrations/README.md", "integrations/cursor/security-audit.mdc",
+                "integrations/gemini/GEMINI.md", "integrations/copilot/copilot-instructions.md"):
+        if exists(rel) and "security-audit/SKILL.md" not in read(rel):
+            errors.append(f"{rel} must point to security-audit/SKILL.md")
 
     # 5. templates and JSON files
     for name in REQUIRED_TEMPLATES:
@@ -198,6 +252,11 @@ def main(argv):
         errors.append("README.md does not mention the audit.py toolkit")
     if "INSTALL.ps1" not in readme:
         errors.append("README.md does not mention INSTALL.ps1")
+    for phrase in ("audit.py tools", "--plan", "audit.py finish", "learn", "security-audit/SKILL.md"):
+        if phrase not in readme:
+            errors.append(f"README.md does not document {phrase!r}")
+    if "tools.json" not in readme:
+        errors.append("README.md does not mention the optional tool catalog (tools.json)")
     if not exists("security-audit/tooling/audit.py"):
         errors.append("missing security-audit/tooling/audit.py")
     if not exists("security-audit/tooling/test_audit.py"):
