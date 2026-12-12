@@ -46,7 +46,18 @@ It is built around four ideas:
 - **One output contract.** Findings live in `findings.json`; `audit.py render` generates `REPORT.md` and
   `findings/F-###.md`, so the narrative and the structured data cannot drift apart.
 - **Evidence validation.** `audit.py validate` fails on missing/out-of-range `file:line`, malformed CWE,
-  OWASP or CVSS values, duplicate IDs, stale reports, unreviewed coverage, and unredacted secrets.
+  OWASP or CVSS values, duplicate IDs, stale reports, unreviewed coverage, and unredacted secrets. Each
+  location stores the cited code (`snippet`, auto-filled by `new-finding`); validate fails when that code is
+  not within ±3 lines of the cited line (stale after an edit) or not in the file at all (hallucinated).
+- **Auditor-attack detection.** The native sweep flags Trojan Source bidi controls, invisible Unicode tag
+  characters, zero-width text, "ignore previous instructions"-style text and `curl … | sh` lines, and lists
+  agent instruction files (`AGENTS.md`, `CLAUDE.md`, `.cursorrules`, `*.mdc`, …) to review as code
+  (`raw/grep-ai-injection.txt`).
+- **CWE-specific refutation.** Every native hit names its rule (`[dangerous-sink:sql-string-build]`) and maps
+  to a per-class refutation checklist in `00-methodology.md` §4.1, which cuts false positives without
+  dropping true ones.
+- **SARIF 2.1.0.** `render`/`finish` also write `findings.sarif` (CWE rules, `security-severity`, and
+  line-independent fingerprints) for GitHub code scanning and IDE SARIF viewers.
 - **Resumable by design.** `findings.json`, `coverage.md`, `inventory.md` and `.audit-state.json` let a long
   audit survive a context-window reset. `status --json` tells the next agent exactly where to continue.
 - **Cross-platform.** The native scanner runner works on Windows without Bash; `INSTALL.ps1` and
@@ -262,6 +273,7 @@ security-audit-report/
 ├── db-audit.md            # static database candidates (schema/migrations/queries/config/cache)
 ├── db-audit.json          # same data, machine-readable
 ├── summary.json           # machine-readable counts, tools/consent, coverage, learning
+├── findings.sarif         # SARIF 2.1.0 for GitHub code scanning / IDE viewers
 ├── learning.md            # improvement proposals and upstream issue drafts
 ├── learning.json          # same data, machine-readable
 ├── learning/drafts/       # draft modules for unknown frameworks/languages
