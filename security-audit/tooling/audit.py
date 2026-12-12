@@ -48,7 +48,7 @@ from collections import Counter, OrderedDict
 from datetime import datetime, timezone
 from pathlib import Path
 
-VERSION = "2.2.0"
+VERSION = "2.3.0"
 SCHEMA_ID = "security-audit-findings/2"
 INVENTORY_ID = "security-audit-inventory/1"
 STATE_FILE = ".audit-state.json"
