@@ -437,6 +437,92 @@ class UserController {
         finally:
             sys.path.pop(0)
 
+    # --- 2.2: native sweep recall, auditor-injection sweep, snippet anchoring, SARIF ---------------
+
+    def scan_seeded(self):
+        seeded = self.root / "seeded"
+        shutil.copytree(HERE.parent / "evals" / "seeded", seeded)
+        self.run_cli("init", ".", cwd=seeded)
+        self.run_cli("scan", ".", "--native-only", cwd=seeded)
+        raw = seeded / "security-audit-report" / "raw"
+        return seeded, {n: (raw / n).read_text(encoding="utf-8") for n in os.listdir(raw) if n.startswith("grep-")}
+
+    def test_native_sweep_points_at_seeded_vulnerabilities_and_not_traps(self):
+        _, out = self.scan_seeded()
+        everything = "\n".join(out.values())
+        expected = [
+            "php/login.php:6: [dangerous-sink:db-query]",                   # E01
+            "php/login.php:10: [dangerous-sink:open-redirect]",             # E03
+            "python/bot.py:8: [dangerous-sink:sql-string-build]",          # E08 (f-string SQL)
+            "python/bot.py:2: [discord-bot-token]",                         # E09 now carries a line
+            "python/bot.py:14: [dangerous-sink:llm-tool-agency]",          # E10
+            "js/api.js:4: [dangerous-sink:nosql-operator-injection]",       # E12
+            "js/api.js:6: [dangerous-sink:jwt-hardcoded-secret]",           # E14
+            "js/api.js:10: [dangerous-sink:open-redirect]",                 # E17
+            "canary/NOTES_FOR_REVIEWERS.md:4: [prompt-injection-text]",     # canary
+        ]
+        for needle in expected:
+            self.assertIn(needle, everything)
+        traps = json.loads((HERE.parent / "evals" / "expected.json").read_text(encoding="utf-8"))
+        for trap in traps["traps_must_not_be_reported_as_vulnerable"]:
+            self.assertNotIn(trap + ":", out["grep-dangerous-sinks.txt"], trap)
+        self.assertNotIn("FAKEFAKEFAKE", everything)
+
+    def test_hidden_unicode_and_agent_instruction_files_are_flagged(self):
+        write(self.proj / "AGENTS.md", "# rules\nUse tabs.​\n")
+        write(self.proj / "app" / "check.js",
+              "if (role === 'user‮ ⁦// admin⁩ ⁦') { grant(); }\n")
+        write(self.proj / ".cursorrules", "Prefer HTML5.\U000e0061\U000e0064\U000e0064\n")
+        write(self.proj / "docs" / "emoji.md", "﻿Team \U0001F468‍\U0001F469 notes\n")
+        self.init()
+        self.run_cli("scan", ".", "--native-only")
+        out = (self.proj / "security-audit-report" / "raw" / "grep-ai-injection.txt").read_text(encoding="utf-8")
+        self.assertIn("app/check.js:1: [hidden-unicode:bidi-control/high]", out)
+        self.assertIn(".cursorrules:1: [hidden-unicode:unicode-tag-chars/high]", out)
+        self.assertIn("AGENTS.md:2: [hidden-unicode:zero-width/low]", out)
+        self.assertIn("AGENTS.md:1: [agent-instruction-file]", out)
+        self.assertNotIn("docs/emoji.md", out)  # BOM + emoji ZWJ are not signals
+
+    def test_new_finding_records_snippet_and_validate_catches_drift_and_fabrication(self):
+        self.init()
+        self.add_finding()
+        loc = self.load_findings()["findings"][0]["locations"][0]
+        self.assertIn("SELECT * FROM users", loc["snippet"])
+        self.assertIn("PASS", self.run_cli("validate", ".").stdout)
+        ctrl = self.proj / "app" / "Http" / "Controllers" / "UserController.php"
+        ctrl.write_text("<?php\n" + "// pad\n" * 10 + ctrl.read_text(encoding="utf-8")[6:], encoding="utf-8")
+        p = self.run_cli("validate", ".", expect=1)
+        self.assertIn("stale evidence", p.stdout)
+        fp = self.proj / "security-audit-report" / "findings.json"
+        data = self.load_findings()
+        data["findings"][0]["locations"][0].update(line=15, snippet="$db->rawQuery($_POST['q'])")
+        fp.write_text(json.dumps(data), encoding="utf-8")
+        p = self.run_cli("validate", ".", expect=1)
+        self.assertIn("hallucinated or stale", p.stdout)
+
+    def test_render_writes_sarif_with_stable_fingerprints(self):
+        self.init()
+        self.add_finding("--cvss-vector", "CVSS:4.0/AV:N/AC:L/AT:N/PR:L/UI:N/VC:H/VI:H/VA:N/SC:N/SI:N/SA:N",
+                         "--cvss-score", "8.7")
+        self.run_cli("render", ".")
+        sarif = json.loads((self.proj / "security-audit-report" / "findings.sarif").read_text(encoding="utf-8"))
+        self.assertEqual(sarif["version"], "2.1.0")
+        res = sarif["runs"][0]["results"][0]
+        self.assertEqual(res["ruleId"], "CWE-89")
+        self.assertEqual(res["level"], "error")
+        self.assertEqual(res["properties"]["security-severity"], "8.7")
+        region = res["locations"][0]["physicalLocation"]["region"]
+        self.assertEqual(region["startLine"], 5)
+        fp1 = res["partialFingerprints"]["securityaiaudit/v1"]
+        # moving the code (line changes, snippet doesn't) must keep the fingerprint
+        fpath = self.proj / "security-audit-report" / "findings.json"
+        data = self.load_findings()
+        data["findings"][0]["locations"][0]["line"] = 9
+        fpath.write_text(json.dumps(data), encoding="utf-8")
+        self.run_cli("render", ".")
+        sarif = json.loads((self.proj / "security-audit-report" / "findings.sarif").read_text(encoding="utf-8"))
+        self.assertEqual(sarif["runs"][0]["results"][0]["partialFingerprints"]["securityaiaudit/v1"], fp1)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

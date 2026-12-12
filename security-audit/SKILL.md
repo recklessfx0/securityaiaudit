@@ -160,6 +160,7 @@ Put narrative in `findings.json` `meta` (`executive_summary`, `positive_observat
 - `REPORT.md` — full human report (scope/consent, findings, coverage, standards, learning, artefacts);
 - `findings/F-###.md` — per-finding evidence and fix;
 - `summary.json` — machine-readable counts, tools/consent, coverage, learning;
+- `findings.sarif` — SARIF 2.1.0 (upload with `github/codeql-action/upload-sarif`, or open in an IDE viewer);
 - `learning.md` / `learning.json` — improvement proposals and upstream issue drafts;
 - `learning/drafts/` — draft language/framework modules for unknown stacks.
 

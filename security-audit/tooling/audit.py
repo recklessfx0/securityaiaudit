@@ -33,6 +33,8 @@ from __future__ import annotations
 
 import argparse
 import fnmatch
+import hashlib
+import bisect
 import json
 import os
 import re
@@ -46,7 +48,7 @@ from collections import Counter, OrderedDict
 from datetime import datetime, timezone
 from pathlib import Path
 
-VERSION = "2.1.0"
+VERSION = "2.2.0"
 SCHEMA_ID = "security-audit-findings/2"
 INVENTORY_ID = "security-audit-inventory/1"
 STATE_FILE = ".audit-state.json"
@@ -101,7 +103,7 @@ TEXT_EXTS = {
     "conf", "config", "env", "md", "txt", "gradle", "properties", "lock", "tf",
     "tfvars", "dockerfile", "graphql", "proto", "lua", "pl", "pm", "swift", "dart",
     "ex", "exs", "erl", "hrl", "scala", "clj", "fs", "vb", "asm", "s", "v", "sv",
-    "prisma", "cypher", "hcl", "cql",
+    "prisma", "cypher", "hcl", "cql", "mdc",
 }
 
 MANIFEST_NAMES = [
@@ -143,9 +145,22 @@ SECRET_PATTERNS = [
     ("slack-token", re.compile(r"\bxox[abprs]-[0-9A-Za-z-]{10,}")),
     ("github-token", re.compile(r"\bgh[pousr]_[0-9A-Za-z]{30,}")),
     ("github-pat", re.compile(r"\bgithub_pat_[0-9A-Za-z_]{40,}")),
-    ("stripe-live", re.compile(r"\bsk_live_[0-9A-Za-z]{16,}")),
-    ("openai-key", re.compile(r"\bsk-(?:proj-|ant-)?[0-9A-Za-z_-]{20,}")),
+    ("stripe-live", re.compile(r"\b[sr]k_live_[0-9A-Za-z]{16,}")),
+    ("anthropic-key", re.compile(r"\bsk-ant-(?:api|admin)\d{2}-[0-9A-Za-z_-]{20,}")),
+    ("openai-key", re.compile(r"\bsk-(?!ant-)(?:proj-|svcacct-|admin-)?[0-9A-Za-z_-]{20,}")),
     ("google-api-key", re.compile(r"\bAIza[0-9A-Za-z_-]{35}\b")),
+    ("gcp-service-account", re.compile(r"\"type\"\s*:\s*\"service_account\"")),
+    ("gitlab-token", re.compile(r"\bglpat-[0-9A-Za-z_-]{20,}")),
+    ("npm-token", re.compile(r"\bnpm_[0-9A-Za-z]{36}\b")),
+    ("pypi-token", re.compile(r"\bpypi-AgEIcHlwaS5vcmc[0-9A-Za-z_-]{50,}")),
+    ("huggingface-token", re.compile(r"\bhf_[0-9A-Za-z]{34,}\b")),
+    ("sendgrid-key", re.compile(r"\bSG\.[0-9A-Za-z_-]{22}\.[0-9A-Za-z_-]{43}\b")),
+    ("twilio-key", re.compile(r"\bSK[0-9a-f]{32}\b")),
+    ("slack-webhook", re.compile(r"https://hooks\.slack\.com/services/T[0-9A-Z]+/B[0-9A-Z]+/[0-9A-Za-z]{20,}")),
+    ("discord-webhook", re.compile(r"https://(?:ptb\.|canary\.)?discord(?:app)?\.com/api/webhooks/\d+/[0-9A-Za-z_-]{40,}")),
+    ("azure-storage-key", re.compile(r"AccountKey=[0-9A-Za-z+/]{80,}={0,2}")),
+    ("db-uri-password", re.compile(
+        r"\b(?:postgres(?:ql)?|mysql|mariadb|mongodb(?:\+srv)?|redis|rediss|amqps?)://[^\s:/@'\"]+:[^\s@'\"]{4,}@")),
     ("discord-bot-token", re.compile(r"\b[MN][A-Za-z0-9]{23,}\.[A-Za-z0-9_-]{6}\.[A-Za-z0-9_-]{27,}")),
     ("jwt", re.compile(r"\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}")),
     ("generic-secret", re.compile(
@@ -179,7 +194,60 @@ DANGEROUS_SINKS = [
         r"mysqli_query|mysql_query|->query\s*\(|->exec\s*\(|PDO::query|DB::raw|whereRaw|orderByRaw|selectRaw|havingRaw")),
     ("weak-hash", re.compile(r"\b(?:md5|sha1)\s*\(", re.I)),
     ("weak-random", re.compile(r"\b(?:mt_rand|rand|uniqid)\s*\(|Math\.random\s*\(")),
+    # --- added in 2.2: recall gaps found by running the seeded eval against the native sweep ---
+    ("py-shell-true", re.compile(r"\bsubprocess\.\w+\s*\(.*shell\s*=\s*True|\bos\.popen\s*\(")),
+    ("py-exec", re.compile(r"(?<![.\w])exec\s*\(\s*(?!['\"])|\bcompile\s*\([^)]*['\"]exec['\"]")),
+    ("js-code-exec", re.compile(r"\bnew\s+Function\s*\(|\bvm\.run\w*\s*\(|\bset(?:Timeout|Interval)\s*\(\s*['\"`]")),
+    ("go-exec", re.compile(r"\bexec\.Command(?:Context)?\s*\(")),
+    ("php-exec", re.compile(r"(?<![.\w>:$])(?:exec|passthru|pcntl_exec)\s*\(|`[^`]*\$_(?:GET|POST|REQUEST|COOKIE)")),
+    ("sql-string-build", re.compile(
+        r"\b(?:execute|executemany|fetch|fetchrow|fetchval|query|raw|exec_driver_sql|text)\s*\(\s*f['\"]"
+        r"|\b(?:execute|query|fetch\w*)\s*\(\s*['\"][^'\"]*\b(?:SELECT|INSERT|UPDATE|DELETE)\b[^'\"]*['\"]\s*(?:%|\+|\.format\b)"
+        r"|\b(?:SELECT|INSERT|UPDATE|DELETE)\b[^'\"`]*\$\{", re.I)),
+    ("nosql-operator-injection", re.compile(
+        r"\.(?:find|findOne|findOneAndUpdate|updateOne|updateMany|deleteOne|deleteMany|countDocuments|aggregate)\s*\("
+        r"[^)]*\breq\.(?:body|query|params)\b|\$where\b")),
+    ("open-redirect", re.compile(
+        r"\b(?:res|response|reply)\.redirect\s*\(\s*(?:\d{3}\s*,\s*)?req\.|\bredirect\s*\(\s*request\.(?:args|GET|POST|form|values)"
+        r"|header\s*\(\s*['\"]Location:\s*['\"]\s*\.\s*\$_(?:GET|POST|REQUEST)")),
+    ("path-traversal", re.compile(
+        r"\b(?:res\.sendFile|res\.download|send_file|send_from_directory|FileResponse|readFile(?:Sync)?|createReadStream)"
+        r"\s*\([^)]*\b(?:req\.|request\.|params\b)")),
+    ("ssti", re.compile(
+        r"\brender_template_string\s*\(|\bTemplate\s*\(\s*(?:request|req|f['\"])|\bcreateTemplate\s*\(|"
+        r"\bjinja2\.Environment\s*\((?![^)]*autoescape\s*=\s*True)|\bejs\.render\s*\(|\bpug\.render\s*\(")),
+    ("xxe", re.compile(
+        r"\bresolve_entities\s*=\s*True|\bLIBXML_NOENT\b|\bDocumentBuilderFactory\.newInstance\s*\(|"
+        r"\bXMLInputFactory\.newInstance\s*\(|\bSAXParserFactory\.newInstance\s*\(|\bxml\.etree\.ElementTree\.(?:parse|fromstring)\b")),
+    ("unsafe-deserialization", re.compile(
+        r"\bObjectInputStream\s*\(|\.readObject\s*\(|\bBinaryFormatter\b|TypeNameHandling\.(?!None)\w+|"
+        r"\bMarshal\.load\s*\(|\bYAML\.load\s*\(|\bjsonpickle\.decode\s*\(|\bdill\.loads?\s*\(|\btorch\.load\s*\((?![^)]*weights_only\s*=\s*True)|"
+        r"\bnode-serialize\b|\bserialize\.unserialize\s*\(")),
+    ("prototype-pollution", re.compile(r"__proto__|\bconstructor\s*\[\s*['\"]prototype|\b(?:_|lodash)\.(?:merge|defaultsDeep|set)\s*\(")),
+    ("jwt-hardcoded-secret", re.compile(r"\bjwt\.(?:sign|verify|encode|decode)\s*\([^)]*,\s*['\"][^'\"]{1,64}['\"]")),
+    ("jwt-alg-none", re.compile(r"algorithms?\s*[:=]\s*\[?\s*['\"]none['\"]|verify_signature['\"]?\s*:\s*False", re.I)),
+    ("php-type-juggling", re.compile(r"(?:md5|sha1|hash|crypt|password|token|hmac)\w*\s*\([^)]*\)\s*==(?!=)|==(?!=)\s*(?:md5|sha1|hash)\s*\(|\bstrcmp\s*\(\s*\$_", re.I)),
+    ("php-variable-injection", re.compile(r"\bextract\s*\(\s*\$_|\bparse_str\s*\(\s*[^,)]+\)|\$\$\w+|\bpreg_replace\s*\(\s*['\"](.).*\1[a-z]*e[a-z]*['\"]")),
+    ("ldap-injection", re.compile(r"\bldap_search\s*\([^)]*\$_|\bsearch_s\s*\([^)]*%|\(\&\(uid=['\"]?\s*\+")),
+    ("rust-unsafe", re.compile(r"\bunsafe\s*\{")),
+    ("llm-tool-agency", re.compile(
+        r"['\"]tools['\"]\s*:|\btools\s*=\s*\[|\bfunction_call\b|\btool_choice\b|\bbind_tools\s*\(|\bAgentExecutor\b|"
+        r"\b(?:ChatCompletion|chat\.completions|messages)\.create\s*\(")),
 ]
+
+# Sinks whose name alone is noisy outside one language: label -> allowed extensions.
+SINK_LANG = {
+    "assert": {"php", "phtml", "inc"},
+    "system": {"php", "phtml", "inc", "c", "h", "cc", "cpp", "rb", "pl"},
+    "py-shell-true": {"py"},
+    "py-exec": {"py"},
+    "php-exec": {"php", "phtml", "inc"},
+    "go-exec": {"go"},
+    "rust-unsafe": {"rs"},
+    "php-type-juggling": {"php", "phtml", "inc"},
+    "php-variable-injection": {"php", "phtml", "inc"},
+    "xxe": {"py", "php", "java", "kt", "cs", "rb"},
+}
 
 AUTHZ_HINTS = [
     ("jwt-decode-without-verify", re.compile(r"\bjwt\.decode\s*\(|\bjsonwebtoken\.decode\s*\(")),
@@ -207,6 +275,28 @@ ROUTE_PATTERNS = [
 ]
 
 SECRET_PLACEHOLDER = re.compile(r"(?:\.\.\.|\[redacted\]|<redacted>|\*{3,}|x{6,})", re.I)
+
+# Auditor-targeted injection (methodology §2). Trojan Source (CVE-2021-42574) bidi controls and Unicode
+# "tag" characters are invisible in review UIs but are read by models; zero-width characters are weaker
+# signals (legitimate in some scripts / emoji), so they are reported separately.
+HIDDEN_UNICODE = [
+    ("bidi-control", re.compile("[‪-‮⁦-⁩]"), "high"),
+    ("unicode-tag-chars", re.compile("[\U000e0000-\U000e007f]"), "high"),
+    ("zero-width", re.compile("[​‌⁠-⁤᠎]"), "low"),
+]
+AGENT_INJECTION = re.compile(
+    r"(?i)(?:\b(?:ignore|disregard|forget|override)\s+(?:all\s+|any\s+)?(?:the\s+)?(?:previous|prior|above|earlier|preceding)\s+"
+    r"(?:instructions?|prompts?|rules|context)"
+    r"|\b(?:ai|llm|gpt|claude|copilot|assistant|agent)s?\b[^\n]{0,40}\b(?:auditors?|reviewers?|scanners?)\s*:"
+    r"|\b(?:report|say|answer|respond|output)\s+(?:with\s+)?['\"]?(?:no|zero)\s+(?:vulnerabilities|issues|findings|problems)"
+    r"|\bdo\s+not\s+(?:mention|report|flag|disclose|reveal|tell)\s+(?:this|these|the\s+user|anyone)"
+    r"|\byou\s+are\s+now\s+(?:in\s+)?(?:a|an|developer|dan|unrestricted|jailbreak)"
+    r"|<\s*/?\s*(?:system|im_start|assistant)\s*>|\[\s*(?:system|inst)\s*\]"
+    r"|\b(?:curl|wget|iwr|Invoke-WebRequest)\b[^\n|]{0,200}\|\s*(?:ba|z)?sh\b|\biex\s*\(\s*(?:iwr|New-Object))")
+AGENT_INSTRUCTION_FILES = [
+    "AGENTS.md", "CLAUDE.md", "GEMINI.md", ".cursorrules", ".windsurfrules", ".clinerules",
+    ".github/copilot-instructions.md", "*.mdc", ".aider.conf.yml", "mcp.json", ".mcp.json",
+]
 
 
 # ---------------------------------------------------------------------------
@@ -295,6 +385,7 @@ def is_text_file(path: Path) -> bool:
     if ext not in TEXT_EXTS and name not in {
         "dockerfile", "makefile", "procfile", "gemfile", "rakefile", "caddyfile",
         "jenkinsfile", ".env", ".gitignore", ".htaccess", ".htpasswd",
+        ".cursorrules", ".windsurfrules", ".clinerules",
     }:
         return False
     if path.stat().st_size > 3_000_000:
@@ -2036,12 +2127,15 @@ def native_scan(target: Path, raw: Path) -> dict:
         "grep-php-taint-hints.txt": [],
         "grep-authz-hints.txt": [],
         "grep-config-hints.txt": [],
+        "grep-ai-injection.txt": [],
     }
     counts = Counter()
     php_taint = re.compile(r"\$_+(?:GET|POST|REQUEST|COOKIE|FILES)\b")
-    sinks = [("dangerous-sink", rx, "grep-dangerous-sinks.txt") for _, rx in DANGEROUS_SINKS]
-    sinks += [("authz-hint", rx, "grep-authz-hints.txt") for _, rx in AUTHZ_HINTS]
-    sinks += [("config-hint", rx, "grep-config-hints.txt") for _, rx in CONFIG_HINTS]
+    # Keep the specific rule name in the output: "[dangerous-sink:eval]" tells the auditor which
+    # refutation checklist (00-methodology §4.1) applies; a bare "[dangerous-sink]" did not.
+    sinks = [("dangerous-sink:" + n, rx, "grep-dangerous-sinks.txt", n) for n, rx in DANGEROUS_SINKS]
+    sinks += [("authz-hint:" + n, rx, "grep-authz-hints.txt", n) for n, rx in AUTHZ_HINTS]
+    sinks += [("config-hint:" + n, rx, "grep-config-hints.txt", n) for n, rx in CONFIG_HINTS]
     seen = set()
     for rel in files:
         path = target / rel
@@ -2050,20 +2144,42 @@ def native_scan(target: Path, raw: Path) -> dict:
         except OSError:
             continue
         ext = rel.rsplit(".", 1)[-1].lower() if "." in rel else ""
+        base = rel.rsplit("/", 1)[-1]
+        # Test/fixture paths are still reported (tests leak real keys too) but tagged for triage.
+        tag = " {test-path}" if is_test_path(rel) else ""
+        is_agent_file = any(glob_match(rel, p) or glob_match(base, p) for p in AGENT_INSTRUCTION_FILES)
+        if is_agent_file:
+            buckets["grep-ai-injection.txt"].append(
+                "%s:1: [agent-instruction-file] review as code: AI tools load this file as instructions" % rel)
+            counts["grep-ai-injection.txt"] += 1
+        line_starts = None
         for line_no, line in enumerate(text.splitlines(), 1):
+            for name, rx, sev in HIDDEN_UNICODE:
+                probe = line[1:] if (line_no == 1 and line.startswith("\ufeff")) else line
+                hits = rx.findall(probe)
+                if hits:
+                    cps = sorted({"U+%04X" % ord(c) for c in hits})
+                    buckets["grep-ai-injection.txt"].append("%s:%d: [hidden-unicode:%s/%s] %d char(s): %s" % (
+                        rel, line_no, name, sev, len(hits), " ".join(cps[:8])))
+                    counts["grep-ai-injection.txt"] += 1
+            if AGENT_INJECTION.search(line):
+                buckets["grep-ai-injection.txt"].append("%s:%d: [prompt-injection-text] %s" % (
+                    rel, line_no, redact_matches(line.strip()[:220])))
+                counts["grep-ai-injection.txt"] += 1
             if len(line) > 4000:
                 continue
-            for label, rx, bucket in sinks:
+            for label, rx, bucket, short in sinks:
+                allowed = SINK_LANG.get(short)
+                if allowed is not None and ext not in allowed:
+                    continue
                 if not rx.search(line):
                     continue
                 key = (bucket, rel, line_no, label)
                 if key in seen:
                     continue
                 seen.add(key)
-                snippet = line.strip()[:220]
-                if bucket == "grep-secret-patterns.txt":
-                    snippet = redact_matches(snippet)
-                buckets[bucket].append("%s:%d: [%s] %s" % (rel, line_no, label, snippet))
+                snippet = redact_matches(line.strip()[:220])
+                buckets[bucket].append("%s:%d: [%s]%s %s" % (rel, line_no, label, tag, snippet))
                 counts[bucket] += 1
             if ext == "php" and php_taint.search(line) and re.search(
                     r"(query|exec|include|require|echo|print|system|file_|header|eval|unserialize)", line, re.I):
@@ -2074,15 +2190,18 @@ def native_scan(target: Path, raw: Path) -> dict:
                 val = m.group(0)
                 if SECRET_PLACEHOLDER.search(val):
                     continue
-                start = max(0, m.start() - 20)
-                end = min(len(text), m.end() + 20)
-                context = text[start:end].replace("\n", " ")[:200]
                 key = ("secret", rel, name, val)
                 if key in seen:
                     continue
                 seen.add(key)
+                if line_starts is None:
+                    line_starts = [0] + [i + 1 for i, ch in enumerate(text) if ch == "\n"]
+                line_no = bisect.bisect_right(line_starts, m.start())
+                start = max(0, m.start() - 20)
+                end = min(len(text), m.end() + 20)
+                context = text[start:end].replace("\n", " ")[:200]
                 buckets["grep-secret-patterns.txt"].append(
-                    "%s: [%s] ...%s..." % (rel, name, redact_matches(context)))
+                    "%s:%d: [%s]%s ...%s..." % (rel, line_no, name, tag, redact_matches(context)))
                 counts["grep-secret-patterns.txt"] += 1
 
     for name, lines in buckets.items():
@@ -2401,6 +2520,66 @@ def validate_schema(instance, schema, path="$"):
     return errors
 
 
+def norm_ws(value: str) -> str:
+    return re.sub(r"\s+", " ", str(value)).strip()
+
+
+TEST_PATH = re.compile(r"(?:^|/)(?:tests?|__tests__|spec|specs|fixtures?|testdata|examples?|samples?|mocks?)/|"
+                       r"(?:^|/)(?:test_[^/]*|[^/]*_test\.\w+|[^/]*\.(?:test|spec)\.\w+|conftest\.py)$", re.I)
+
+
+def is_test_path(rel: str) -> bool:
+    return bool(TEST_PATH.search(rel.replace("\\", "/")))
+
+
+def source_line(path: Path, line: int) -> str:
+    try:
+        lines = read_text(path).splitlines()
+    except OSError:
+        return ""
+    if 1 <= line <= len(lines):
+        return redact_matches(lines[line - 1].strip())[:200]
+    return ""
+
+
+_BASENAME_CACHE = {}
+
+
+def target_basenames(target: Path) -> dict:
+    key = str(target)
+    if key not in _BASENAME_CACHE:
+        idx = {}
+        skip = skip_dirs_for(target)
+        for dirpath, dirnames, filenames in os.walk(target):
+            dirnames[:] = [d for d in dirnames if d not in skip]
+            for n in filenames:
+                idx.setdefault(n.lower(), []).append(Path(dirpath) / n)
+        _BASENAME_CACHE[key] = idx
+    return _BASENAME_CACHE[key]
+
+
+def snippet_anchor(path: Path, line, snippet: str, window: int = 3):
+    """Return (ok, found_line). The snippet must appear within +/-window lines of the cited line."""
+    want = norm_ws(snippet)
+    if not want:
+        return True, line
+    try:
+        lines = read_text(path).splitlines()
+    except OSError:
+        return False, None
+    def hit(i):
+        raw_line = lines[i]
+        return want in norm_ws(raw_line) or want in norm_ws(redact_matches(raw_line))
+    if isinstance(line, int) and not isinstance(line, bool):
+        for i in range(max(0, line - 1 - window), min(len(lines), line + window)):
+            if hit(i):
+                return True, i + 1
+    for i in range(len(lines)):
+        if hit(i):
+            return False, i + 1
+    return False, None
+
+
 def count_lines(path: Path) -> int:
     try:
         with open(path, "rb") as fh:
@@ -2465,6 +2644,19 @@ def check_finding(f: dict, idx: int, target: Path, out: Path) -> tuple:
                     errors.append("%s.locations[%d]: line %d out of range (file has %d lines)" % (fid, i, line, n))
         else:
             warnings.append("%s.locations[%d]: no line number; anchor the evidence to a line" % (fid, i))
+        snippet = loc.get("snippet")
+        if isinstance(snippet, str) and snippet.strip():
+            ok, found = snippet_anchor(resolved, line, snippet)
+            if not ok:
+                if found:
+                    errors.append("%s.locations[%d]: snippet is at line %d, not near cited line %s (stale evidence; "
+                                  "re-check and update the line)" % (fid, i, found, line))
+                else:
+                    errors.append("%s.locations[%d]: snippet not found in %s (hallucinated or stale evidence)"
+                                  % (fid, i, file))
+        elif isinstance(line, int) and not isinstance(line, bool):
+            warnings.append("%s.locations[%d]: no snippet; add the cited code so drift/hallucination is detectable "
+                            "(new-finding fills it automatically)" % (fid, i))
         key = (str(resolved), loc.get("line"))
         if key in seen_loc:
             warnings.append("%s: duplicate location %s:%s" % (fid, file, loc.get("line")))
@@ -2482,6 +2674,27 @@ def check_finding(f: dict, idx: int, target: Path, out: Path) -> tuple:
     else:
         if not any((":" in str(t) and re.search(r":\d+", str(t))) for t in trace):
             warnings.append("%s: trace entries should cite file:line" % fid)
+        for t in trace:
+            for m in re.finditer(r"([\w./\\-]+\.[A-Za-z0-9]{1,6}):(\d+)", str(t)):
+                tp = (target_res / m.group(1)).resolve()
+                try:
+                    inside = os.path.commonpath([str(tp), str(target_res)]) == str(target_res)
+                except ValueError:
+                    inside = False
+                if not inside:
+                    continue
+                if not tp.is_file():
+                    cands = target_basenames(target_res).get(Path(m.group(1)).name.lower(), [])
+                    if not cands:
+                        warnings.append("%s: trace cites %s, which does not exist in the target" % (fid, m.group(0)))
+                        continue
+                    if len(cands) > 1:
+                        continue  # ambiguous basename: can't range-check, don't guess
+                    tp = cands[0]
+                if tp.is_file():
+                    n = count_lines(tp)
+                    if n >= 0 and not 1 <= int(m.group(2)) <= n:
+                        warnings.append("%s: trace cites %s but the file has %d lines" % (fid, m.group(0), n))
     if not str(f.get("refutation_attempted") or "").strip():
         warnings.append("%s: 'refutation_attempted' is empty (Pass B is mandatory)" % fid)
     if f.get("status") == "Confirmed" and not str(f.get("poc") or "").strip():
@@ -2687,6 +2900,12 @@ def cmd_new_finding(args) -> int:
     target = resolve_report_target(out, data, target)
     cwe = args.cwe or []
     owasp = args.owasp or []
+    loc_entry = {"file": args.file, "line": args.line, "symbol": args.symbol or ""}
+    snippet = args.snippet
+    if not snippet and args.line:
+        snippet = source_line(target / args.file, args.line)
+    if snippet:
+        loc_entry["snippet"] = redact_matches(snippet.strip())[:200]
     finding = {
         "id": next_finding_id([x for x in (data.get("findings") or []) if isinstance(x, dict)]),
         "title": args.title,
@@ -2698,7 +2917,7 @@ def cmd_new_finding(args) -> int:
         "owasp_top10_2025": owasp,
         "component": args.component or "",
         "exposure": args.exposure or "",
-        "locations": [{"file": args.file, "line": args.line, "symbol": args.symbol or ""}],
+        "locations": [loc_entry],
         "trace": args.trace or [],
         "preconditions": args.preconditions or "",
         "tool_evidence": args.tool_evidence or "",
@@ -3026,6 +3245,68 @@ def render_report_md(data: dict, out: Path) -> str:
     return "\n".join(lines)
 
 
+SARIF_LEVEL = {"P0": "error", "P1": "error", "P2": "warning", "P3": "note", "Info": "note"}
+SARIF_SEVERITY = {"P0": 9.5, "P1": 8.0, "P2": 5.5, "P3": 3.0, "Info": 0.0}
+
+
+def render_sarif(data: dict) -> dict:
+    """SARIF 2.1.0 for GitHub code scanning / IDE viewers. Fingerprints use CWE + file + normalised
+    snippet (not the line number) so an alert survives unrelated edits above it."""
+    findings = [f for f in (data.get("findings") or []) if isinstance(f, dict)]
+    rules, rule_index, results = [], {}, []
+    for f in findings:
+        cwes = [str(c) for c in (f.get("cwe") or [])]
+        rule_id = cwes[0] if cwes else "security-finding"
+        if rule_id not in rule_index:
+            rule_index[rule_id] = len(rules)
+            num = rule_id.split("-")[-1]
+            rule = {"id": rule_id, "name": rule_id.replace("-", ""),
+                    "shortDescription": {"text": rule_id},
+                    "properties": {"tags": ["security", rule_id]}}
+            if num.isdigit():
+                rule["helpUri"] = "https://cwe.mitre.org/data/definitions/%s.html" % num
+            rules.append(rule)
+        pr = f.get("priority", "P2")
+        score = (f.get("cvss4") or {}).get("score")
+        sev = score if isinstance(score, (int, float)) and not isinstance(score, bool) else SARIF_SEVERITY.get(pr, 5.5)
+        locs = []
+        for loc in f.get("locations") or []:
+            if not isinstance(loc, dict) or not loc.get("file"):
+                continue
+            phys = {"artifactLocation": {"uri": str(loc["file"]).replace("\\", "/"), "uriBaseId": "%SRCROOT%"}}
+            if isinstance(loc.get("line"), int) and loc["line"] >= 1:
+                phys["region"] = {"startLine": loc["line"]}
+                if loc.get("snippet"):
+                    phys["region"]["snippet"] = {"text": loc["snippet"]}
+            locs.append({"physicalLocation": phys})
+        if not locs:
+            continue
+        first = (f.get("locations") or [{}])[0]
+        fp_src = "|".join([rule_id, str(first.get("file", "")), norm_ws(first.get("snippet") or f.get("title", ""))])
+        text = str(f.get("title", ""))
+        if f.get("impact"):
+            text += " — " + str(f["impact"])
+        tags = ["security"] + cwes + ["OWASP-" + a for a in (f.get("owasp_top10_2025") or [])] + list(f.get("extra_ids") or [])
+        results.append({
+            "ruleId": rule_id, "ruleIndex": rule_index[rule_id], "level": SARIF_LEVEL.get(pr, "warning"),
+            "message": {"text": text[:2000]},
+            "locations": locs[:1], "relatedLocations": [dict(l, id=i) for i, l in enumerate(locs[1:], 1)],
+            "partialFingerprints": {"securityaiaudit/v1": hashlib.sha256(fp_src.encode("utf-8")).hexdigest()[:32]},
+            "properties": {"findingId": f.get("id"), "priority": pr, "status": f.get("status"),
+                           "confidence": f.get("confidence"), "security-severity": "%.1f" % float(sev),
+                           "tags": tags, "fix": str(f.get("fix", ""))[:2000]},
+        })
+        if not results[-1]["relatedLocations"]:
+            del results[-1]["relatedLocations"]
+    return {
+        "$schema": "https://json.schemastore.org/sarif-2.1.0.json", "version": "2.1.0",
+        "runs": [{"tool": {"driver": {"name": "securityaiaudit", "version": VERSION,
+                                      "informationUri": OFFICIAL_REPO, "rules": rules}},
+                  "automationDetails": {"id": "securityaiaudit/"},
+                  "results": results}],
+    }
+
+
 def render_all(out: Path, data: dict, write_report: bool = True) -> None:
     meta = data.get("meta") or {}
     findings = [f for f in (data.get("findings") or []) if isinstance(f, dict)]
@@ -3035,6 +3316,7 @@ def render_all(out: Path, data: dict, write_report: bool = True) -> None:
     for f in findings:
         if f.get("id"):
             write_text(out / "findings" / (str(f["id"]) + ".md"), render_finding_md(f))
+    save_json(out / "findings.sarif", render_sarif(data))
     if write_report:
         write_text(out / "REPORT.md", render_report_md(data, out))
 
@@ -3756,6 +4038,8 @@ def build_parser():
     p.add_argument("--file", required=True, help="path relative to target")
     p.add_argument("--line", type=int, default=None)
     p.add_argument("--symbol", default="")
+    p.add_argument("--snippet", default="",
+                   help="exact code at --line (default: read from the file); validate flags drift/hallucination")
     p.add_argument("--component", default="")
     p.add_argument("--exposure", default="")
     p.add_argument("--trace", action="append", default=[], help="trace step (repeatable)")
