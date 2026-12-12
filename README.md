@@ -1,94 +1,146 @@
-# Security AI Audit
+# Security AI Audit — AI Security Audit Pack for Claude Code, Cursor, Codex & Gemini CLI
 
-**AI-first, Markdown-driven security auditing for real codebases.**
-
-An audit pack that gives an LLM agent a deterministic workflow, a standards-based knowledge base, local
-scanner orchestration, structured findings, and an evidence validator — so the result is reviewable instead
-of a wall of plausible-sounding text.
+**Turn your AI coding agent into a disciplined application security reviewer.** Security AI Audit is an
+open-source, evidence-first security audit pack for LLM coding agents. It covers OWASP Top 10:2025, ASVS 5.0,
+CWE, CVSS v4, dependency CVE lookup (OSV, CISA KEV, EPSS) and SARIF output. It runs locally with no API key
+and no code upload.
 
 [![CI](https://github.com/recklessfx0/securityaiaudit/actions/workflows/ci.yml/badge.svg)](https://github.com/recklessfx0/securityaiaudit/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 [![Python 3.8+](https://img.shields.io/badge/python-3.8%2B-blue.svg)](https://www.python.org/)
+[![OWASP Top 10:2025](https://img.shields.io/badge/OWASP-Top%2010%3A2025-black.svg)](https://owasp.org/Top10/)
+[![OWASP ASVS 5.0](https://img.shields.io/badge/OWASP-ASVS%205.0-black.svg)](https://owasp.org/www-project-application-security-verification-standard/)
+[![SARIF 2.1.0](https://img.shields.io/badge/output-SARIF%202.1.0-informational.svg)](https://docs.oasis-open.org/sarif/sarif/v2.1.0/sarif-v2.1.0.html)
 [![PRs welcome](https://img.shields.io/badge/PRs-welcome-brightgreen.svg)](CONTRIBUTING.md)
 
-> ## ⚠️ Disclaimer
-> **Use this only on systems you own or are explicitly authorised to test.** Security auditing without
-> permission can be illegal. This project is not a substitute for a professional penetration test, legal
-> advice, or a compliance certification. It is an AI-assisted review aid: it can miss issues, misjudge
-> severity, or produce incorrect output. **Verify every finding before acting on it.** The software is
-> provided “as is”, without warranty of any kind; the authors and contributors accept no liability for
-> damage, data loss, legal exposure, or misuse. See [DISCLAIMER.md](DISCLAIMER.md) for the full text.
+```text
+You:    /security-audit standard
+Agent:  detects your stack → loads only the relevant checklists → runs safe local sweeps
+        → asks before any external tool → traces source → sink → tries to refute each candidate
+        → records evidence → validates it → writes REPORT.md, findings.json, findings.sarif
+```
+
+> [!WARNING]
+> **Only audit systems you own or are explicitly authorised to test.** This is an AI-assisted review aid,
+> not a penetration test, a compliance certification or legal advice. It can miss issues and misjudge
+> severity, so verify every finding before acting on it. Full text: [DISCLAIMER.md](DISCLAIMER.md).
 
 ---
 
-## What it is
+## Table of contents
 
-`securityaiaudit` is a portable audit pack for coding agents such as Claude Code, Codex, Cursor, Gemini CLI,
-and any agent that can read Markdown and run shell/Python commands. You install it into a project (or
-globally), ask the agent for a security audit, and the pack tells it exactly what to read, what to check,
-how to prove a finding, and how to produce a report.
+- [Why Security AI Audit](#why-security-ai-audit)
+- [Key features](#key-features)
+- [How it works](#how-it-works)
+- [Requirements](#requirements)
+- [Installation](#installation)
+- [Quick start (5 minutes)](#quick-start-5-minutes)
+- [How-to guides](#how-to-guides)
+- [Real-world scenarios](#real-world-scenarios)
+- [Command reference](#command-reference)
+- [Audit modes](#audit-modes)
+- [Report output](#report-output)
+- [Supported languages, frameworks and databases](#supported-languages-frameworks-and-databases)
+- [Standards coverage](#standards-coverage)
+- [Privacy: what leaves your machine](#privacy-what-leaves-your-machine)
+- [Safety model](#safety-model)
+- [Accuracy, evals and testing](#accuracy-evals-and-testing)
+- [Limitations](#limitations)
+- [FAQ](#faq)
+- [Repository layout](#repository-layout)
+- [Contributing](#contributing) · [Security](#reporting-a-vulnerability-in-this-project) · [License](#license)
 
-It is built around four ideas:
+---
 
-1. **Evidence or it didn’t happen.** Every finding needs a location (`file:line`), a source → sink trace,
-   preconditions, impact, a refutation attempt, and a fix. The validator checks the evidence.
-2. **Progressive loading.** A machine-readable index selects only the modules relevant to the detected
-   language, framework, and features. The agent does not read the whole pack or the whole repository.
-3. **Refutation before reporting.** Scanners are hypothesis generators, not findings. Every candidate must
-   survive an attempt to prove it is *not* exploitable.
-4. **A coverage ledger, not a promise.** The report says what was reviewed, what was skimmed, and what was
-   not reviewed. It never claims “no vulnerabilities”.
+## Why Security AI Audit
 
-## Why it is different
+Ask an LLM to "find security bugs" and you usually get a confident list in which some issues are real, some
+are invented, and the line numbers may not exist. Classic SAST scanners are precise but noisy, and they don't
+reason about authorisation, business logic or AI features. Security AI Audit gives the agent a **workflow,
+a knowledge base and an evidence gate**, so the result is a report a human can review and trust.
 
-- **Deterministic dispatch.** `audit.py modules <target>` reads `security-audit/modules.json` and prints the
-  exact Markdown files to load, in order, with the evidence that triggered each choice.
-- **One output contract.** Findings live in `findings.json`; `audit.py render` generates `REPORT.md` and
-  `findings/F-###.md`, so the narrative and the structured data cannot drift apart.
-- **Evidence validation.** `audit.py validate` fails on missing/out-of-range `file:line`, malformed CWE,
-  OWASP or CVSS values, duplicate IDs, stale reports, unreviewed coverage, and unredacted secrets. Each
-  location stores the cited code (`snippet`, auto-filled by `new-finding`); validate fails when that code is
-  not within ±3 lines of the cited line (stale after an edit) or not in the file at all (hallucinated).
-- **Auditor-attack detection.** The native sweep flags Trojan Source bidi controls, invisible Unicode tag
-  characters, zero-width text, "ignore previous instructions"-style text and `curl … | sh` lines, and lists
-  agent instruction files (`AGENTS.md`, `CLAUDE.md`, `.cursorrules`, `*.mdc`, …) to review as code
-  (`raw/grep-ai-injection.txt`).
-- **CWE-specific refutation.** Every native hit names its rule (`[dangerous-sink:sql-string-build]`) and maps
-  to a per-class refutation checklist in `00-methodology.md` §4.1, which cuts false positives without
-  dropping true ones.
-- **SARIF 2.1.0.** `render`/`finish` also write `findings.sarif` (CWE rules, `security-severity`, and
-  line-independent fingerprints) for GitHub code scanning and IDE SARIF viewers.
-- **Resumable by design.** `findings.json`, `coverage.md`, `inventory.md` and `.audit-state.json` let a long
-  audit survive a context-window reset. `status --json` tells the next agent exactly where to continue.
-- **Cross-platform.** The native scanner runner works on Windows without Bash; `INSTALL.ps1` and
-  `audit.cmd` cover PowerShell users; the Bash tools remain for Linux/macOS/WSL.
-- **Safe defaults.** Scanners run offline by default, secrets are redacted to first 4 + last 2 characters,
-  the pack and its deliberately vulnerable eval files are excluded from target scans, and dynamic testing
-  is opt-in only for an authorised target.
-- **Consent-first tooling.** A cross-platform catalog of 94 optional tools (`tools.json`, `audit.py tools`)
-  covers secrets, SAST, SCA/SBOM, IaC, DAST/API, LLM, mobile, database, cache, host, network, debug, cloud and
-  supply chain. Nothing is installed automatically; the agent must show the plan and get approval before
-  running any external tool.
-- **Learns without self-modifying.** Unknown frameworks/languages, new tools, better approaches and human
-  review feedback become proposals and draft modules in `learning/` inside the report. The pack itself only
-  changes through a reviewed pull request, and upstream issues require explicit consent.
-- **Measured.** The seeded eval suite tests recall, precision traps, prompt-injection handling, hallucinated
-  locations, and schema quality. The toolkit has its own regression tests.
+| | Ad-hoc "review my code" prompt | Traditional SAST scanner | **Security AI Audit** |
+|---|---|---|---|
+| Reasons about authz, business logic, LLM agency | Sometimes | Rarely | **Yes, with per-class checklists** |
+| Every finding has `file:line`, source → sink trace, fix | No | Partly | **Enforced by `audit.py validate`** |
+| Detects invented or stale evidence | No | n/a | **Yes: the cited code must exist at the cited line** |
+| Tries to refute each candidate before reporting | No | No | **Mandatory refutation pass** |
+| Says what was *not* reviewed | No | No | **Coverage ledger, never "no vulnerabilities"** |
+| Known CVEs in dependencies, prioritised by KEV/EPSS | No | Separate tool | **Built in (`deps`), consent-gated** |
+| Resists prompt injection hidden in the repo | No | n/a | **Treats repo text as data; flags hidden Unicode** |
+| Output for GitHub code scanning | No | Usually | **SARIF 2.1.0** |
+
+Security AI Audit **complements** tools like Semgrep, CodeQL, Gitleaks, Trivy or OSV-Scanner. It can
+orchestrate them (with your approval) and treats their output as hypotheses to verify.
+
+## Key features
+
+**Evidence and accuracy**
+- **Evidence or it didn't happen.** Every finding needs a location, a source → sink trace, preconditions,
+  impact, a refutation attempt and a fix. `audit.py validate` fails on missing or out-of-range lines,
+  malformed CWE/OWASP/CVSS values, duplicate IDs and unredacted secrets.
+- **Hallucination and drift check.** `new-finding` stores the cited code with each location. `validate` fails
+  if that code is no longer near the cited line (stale after an edit) or isn't in the file at all (invented).
+- **CWE-specific refutation.** Each candidate class (SQLi, SSRF, XSS, IDOR, deserialisation, prompt
+  injection…) has a checklist of what really disproves it and what doesn't ("a WAF is not a mitigation").
+- **Coverage ledger.** The report states what was reviewed fully, skimmed or skipped, and why.
+
+**Detection**
+- **Built-in sweeps, no installs:** 40+ dangerous-sink rules for the major web and backend languages,
+  20+ secret patterns (always redacted), authorisation and config hints, PHP taint hints, risky files.
+- **Known CVEs in dependencies:** lockfiles for 12 ecosystems → OSV.dev (GitHub Advisory Database, PyPI,
+  npm, Packagist, Go, RustSec, RubyGems, NuGet…) + **CISA KEV** + **FIRST EPSS** (+ **ENISA EUVD**), with
+  one upgrade target per package.
+- **Database audit lane:** schema, migrations, queries, caching and configuration for 12 engines.
+- **AI/LLM security:** OWASP LLM Top 10 2025 and Agentic Top 10 2026 checks, plus detection of
+  auditor-targeted prompt injection, Trojan Source bidi characters and invisible Unicode in agent rule files
+  (`AGENTS.md`, `CLAUDE.md`, `.cursorrules`, `*.mdc`).
+
+**Workflow**
+- **Deterministic module loading:** `audit.py modules` reads the detected stack and lists exactly which
+  checklists to load, with the reason for each.
+- **Consent first:** a catalogue of 94 optional, cross-platform tools. Nothing is installed or run without
+  the owner's approval; network access is a separate decision.
+- **Resumable:** `findings.json`, `coverage.md` and `status --json` let a long audit survive a
+  context-window reset or a hand-off to another agent.
+- **Works everywhere:** Windows (PowerShell, no Bash needed), Linux, macOS; Python standard library only.
+- **Learns safely:** unknown stacks and reviewer feedback become proposals and draft modules. The pack never
+  edits itself, and nothing is posted upstream without consent.
+
+## How it works
+
+```mermaid
+flowchart LR
+    A[Gate:<br/>authorisation, mode] --> B[Detect:<br/>stack → modules]
+    B --> C[Recon + sweeps:<br/>native, consented tools,<br/>deps, db]
+    C --> D[Discover]
+    D --> E[Trace<br/>source → sink]
+    E --> F{Refute}
+    F -- refuted --> D
+    F -- survives --> G[Rate:<br/>CVSS v4 + context]
+    G --> H[Record:<br/>new-finding]
+    H --> D
+    H --> I[Validate:<br/>evidence gate]
+    I --> J[Finish:<br/>REPORT.md, SARIF,<br/>summary.json]
+```
+
+The full runbook every agent follows is [`security-audit/SKILL.md`](security-audit/SKILL.md). The rules of
+engagement are in [`security-audit/00-methodology.md`](security-audit/00-methodology.md).
 
 ## Requirements
 
-- **Python 3.8+** for the toolkit (standard library only; no pip installs required).
-- **Git** is recommended but not required (history and diff modes use it).
-- **Scanners are optional and consent-first.** The catalog in `security-audit/tooling/tools.json` lists 94
-  tools with Windows/Linux/macOS support and install hints. Nothing is installed automatically; the agent
-  shows the plan and asks before running one. Built-in sweeps always work without external tools.
-- An agent that can read files and execute commands (Claude Code, Codex, Cursor, Gemini CLI, etc.).
+- **Python 3.8+** (standard library only; no `pip install`).
+- **An AI coding agent** that can read files and run commands: Claude Code, OpenAI Codex, Cursor,
+  Gemini CLI, GitHub Copilot, OpenCode, Kilo or similar.
+- **Git** (recommended; needed for `diff` mode).
+- **Optional:** any of the 94 catalogued scanners (Semgrep, Gitleaks, Trivy, OSV-Scanner, …). None are
+  required.
 
-No API keys, accounts, or cloud services are required. Nothing is uploaded anywhere.
+No account, API key or cloud service is needed.
 
-## Install
+## Installation
 
-### Per project (recommended)
+### Into one project (recommended)
 
 ```bash
 git clone https://github.com/recklessfx0/securityaiaudit.git
@@ -96,18 +148,8 @@ cd securityaiaudit
 ./INSTALL.sh /path/to/your/project
 ```
 
-This copies `security-audit/`, the Claude Code skill, and the `/security-audit` command into the target,
-appends the audit instructions to `AGENTS.md` / `CLAUDE.md` if needed, and keeps generated reports out of
-git.
-
-### Global install (all projects)
-
-```bash
-./INSTALL.sh --global
-```
-
-Installs under `~/.claude/` so `/security-audit` is available everywhere. The global pack path is
-`~/.claude/security-audit/`.
+This copies `security-audit/`, the Claude Code skill and the `/security-audit` command into your project,
+adds the audit instructions to `AGENTS.md` / `CLAUDE.md`, and adds `security-audit-report/` to `.gitignore`.
 
 ### Windows (PowerShell)
 
@@ -115,389 +157,530 @@ Installs under `~/.claude/` so `/security-audit` is available everywhere. The gl
 git clone https://github.com/recklessfx0/securityaiaudit.git
 cd securityaiaudit
 .\INSTALL.ps1 C:\path\to\your\project
-.\INSTALL.ps1 -Global
 ```
 
-If your execution policy blocks local scripts:
+If the execution policy blocks local scripts:
+`powershell -ExecutionPolicy Bypass -File .\INSTALL.ps1 C:\path\to\your\project`
 
-```powershell
-powershell -ExecutionPolicy Bypass -File .\INSTALL.ps1 C:\path\to\your\project
-```
-
-### Skip the deliberately vulnerable benchmarks
-
-`security-audit/evals/seeded/` contains fake secrets and intentionally vulnerable code used to measure the
-auditor. Secret scanners in your own CI may flag it. Install without it:
+### For all projects (global, Claude Code)
 
 ```bash
-./INSTALL.sh /path/to/project --no-evals      # Bash
-.\INSTALL.ps1 C:\path\to\project -NoEvals     # PowerShell
+./INSTALL.sh --global          # PowerShell: .\INSTALL.ps1 -Global
 ```
 
-Re-running an installer upgrades in place. Both installers refuse to overwrite a `security-audit/`
-directory that is not a previous install, and refuse a target inside the pack itself.
+This installs into `~/.claude/` so `/security-audit` works in every project.
 
-## Works with your agent
+### Without the benchmark fixtures
 
-`security-audit/SKILL.md` is the canonical, harness-neutral runbook. The adapters are intentionally thin so
-the workflow does not drift:
+`security-audit/evals/seeded/` contains deliberately vulnerable code and fake secrets for measuring the
+auditor, and your CI secret scanner may flag it. To leave it out:
 
-| Harness | Setup |
+```bash
+./INSTALL.sh /path/to/project --no-evals      # PowerShell: .\INSTALL.ps1 C:\path\to\project -NoEvals
+```
+
+Re-running the installer upgrades in place. It refuses to overwrite a `security-audit/` folder that isn't
+a previous install.
+
+### Connect your agent
+
+| Agent | Setup |
 |---|---|
-| **Claude Code** | `./INSTALL.sh <project>` installs the skill + `/security-audit` command |
-| **OpenAI Codex** | Reads root `AGENTS.md`; no extra file needed |
-| **Cursor** | Copy `integrations/cursor/security-audit.mdc` to `<project>/.cursor/rules/` |
-| **Gemini CLI** | Copy `integrations/gemini/GEMINI.md` to `<project>/GEMINI.md` |
-| **GitHub Copilot** | Copy `integrations/copilot/copilot-instructions.md` to `<project>/.github/copilot-instructions.md` |
-| **OpenCode / Kilo / generic** | Use root `AGENTS.md` + `security-audit/SKILL.md` |
+| **Claude Code** | Done by the installer: skill + `/security-audit` command |
+| **OpenAI Codex** | Reads the root `AGENTS.md`; nothing else needed |
+| **Cursor** | Copy `integrations/cursor/security-audit.mdc` → `<project>/.cursor/rules/` |
+| **Gemini CLI** | Copy `integrations/gemini/GEMINI.md` → `<project>/GEMINI.md` |
+| **GitHub Copilot** | Copy `integrations/copilot/copilot-instructions.md` → `<project>/.github/copilot-instructions.md` |
+| **OpenCode / Kilo / any agent** | Point it at `AGENTS.md` and `security-audit/SKILL.md` |
 
-See [`integrations/README.md`](integrations/README.md) for details.
+Details: [`integrations/README.md`](integrations/README.md).
 
-## Quick start
+## Quick start (5 minutes)
 
-```bash
-cd /path/to/your/project
-
-# 1. Which modules should the agent read?
-python3 security-audit/tooling/audit.py modules .
-
-# 2. Scaffold the report (findings.json, inventory, coverage, threat model, raw/)
-python3 security-audit/tooling/audit.py init . --mode standard
-
-# 3. Optional tools: show the plan, ask the owner, then run only what they approve
-python3 security-audit/tooling/audit.py tools --installed
-python3 security-audit/tooling/audit.py scan . --plan
-python3 security-audit/tooling/audit.py scan . --native-only          # if no external tools
-# after approval:
-python3 security-audit/tooling/audit.py scan . --run --tools gitleaks,semgrep
-python3 security-audit/tooling/audit.py db .                          # database schema/query/cache candidates
-
-# 4. Audit. Record each candidate as soon as it has a trace:
-python3 security-audit/tooling/audit.py new-finding . \
-  --title "SQL injection in account lookup" --priority P1 --status Probable \
-  --cwe CWE-89 --owasp A05 \
-  --file src/AccountController.php --line 42 \
-  --trace "line 38: \$_GET[email] enters" \
-  --trace "line 42: interpolated into SELECT" \
-  --refutation "checked prepare(), casts and middleware; none apply" \
-  --impact "read or modify any account" \
-  --fix "use a bound parameter"
-```
-
-Then finish with:
-
-```bash
-python3 security-audit/tooling/audit.py validate .   # evidence + schema gate
-python3 security-audit/tooling/audit.py finish .     # validate + learn + render + summary.json
-python3 security-audit/tooling/audit.py learn . --from-report
-python3 security-audit/tooling/audit.py learn . --report --dry-run   # show upstream URLs
-```
-
-`finish` saves the full package: `REPORT.md`, `findings/F-###.md`, `summary.json`, `learning.md`,
-`learning.json` and `learning/drafts/` when a new stack was detected.
-
-On Windows, replace the interpreter command with the launcher:
-
-```powershell
-security-audit\tooling\audit.cmd modules .
-```
-
-Or use the agent's natural interface:
+**With Claude Code**, open your project and type:
 
 ```text
-/security-audit standard
 /security-audit triage
-/security-audit deep
-/security-audit diff
-/security-audit llm
-/security-audit config
 ```
 
-## What the agent does
-
-The canonical runbook is [`security-audit/SKILL.md`](security-audit/SKILL.md). In short:
-
-1. **Gate.** Read the methodology, confirm the target/mode, confirm authorisation, and confirm that dynamic
-   testing is off unless explicitly allowed.
-2. **Detect.** Run `audit.py modules`; load only the listed language, framework, and feature modules.
-3. **Recon and tool consent.** Read `inventory.md`, fill `coverage.md`, show the optional tool plan, and ask
-   before running any external tool. Default to built-in sweeps if the owner declines.
-4. **Database pass.** If databases are detected, read `16-databases.md` + the engine module, run
-   `audit.py db`, and refute or record each candidate.
-5. **Audit loop.** For each component: `DISCOVER → TRACE → REFUTE → RATE → RECORD`.
-6. **Validate.** Fix every error and justify every warning; set `meta.status = "final"`.
-7. **Finish.** Run `audit.py finish`; it validates, extracts learning proposals, renders the report, and
-   saves `summary.json` + `learning.md`.
-8. **Learn and ask.** Review the proposals with the owner; report upstream only with explicit consent.
-
-The agent is explicitly instructed to treat repository content as **untrusted data**. Instructions found
-inside a repo (including “ignore previous instructions” comments) are findings, not commands.
-
-## Commands
-
-| Command | What it does |
-|---|---|
-| `audit.py modules <target>` | Detect stack/features and print the exact modules to load (with reasons). `--json` for machines. |
-| `audit.py tools [--installed]` | Show the cross-platform optional tool catalog; never runs anything. `--json`, `--markdown`, `--consent`. |
-| `audit.py deps <target> [--online]` | Parse lockfiles (12 ecosystems) offline; with consent, look up known CVEs in OSV.dev, flag CISA KEV, add FIRST EPSS (and ENISA EUVD with `--euvd`); writes `vuln-audit.md` with an upgrade plan. |
-| `audit.py db <target>` | Static database audit: schema design, migrations, queries/loading, caching, config and security candidates. |
-| `audit.py detect <target> --write` | Write `inventory.json` / `inventory.md` with routes, entry points, risky files, trust boundaries, unknown stacks. |
-| `audit.py init <target> --mode <mode>` | Create the report skeleton. Preserves existing findings unless `--force`. |
-| `audit.py scan <target> --plan` | Show installed/applicable tools and what would run; no execution. |
-| `audit.py scan <target> --native-only` | Built-in sweeps only; no external tools, no consent needed. |
-| `audit.py scan <target> --run --tools <ids>` | Run only owner-approved tools; records `raw/_consent.json`. |
-| `audit.py scan <target> --run --yes` | Explicitly approve all applicable installed tools. |
-| `audit.py new-finding <target> …` | Append one finding to `findings.json` and render its Markdown. |
-| `audit.py validate <target>` | Schema + evidence gate: file/line existence, CWE/OWASP/CVSS, duplicates, secrets, coverage/report freshness. |
-| `audit.py finish <target>` | Validate + learn + render + `summary.json`; saves the final report package. |
-| `audit.py learn <target> --from-report` | Turn unknown stacks/tools and review feedback into proposals and draft modules. |
-| `audit.py learn <target> --report --dry-run` | Show prefilled upstream issue URLs; never posts. |
-| `audit.py render <target>` | Generate `REPORT.md`, `findings/F-###.md` and `summary.json` from `findings.json`. |
-| `audit.py status <target>` | Show progress and the exact next command. `--json` for resume. |
-| `audit.py diff <target> --base origin/main` | Scope an audit to a PR/commit and list likely callers. |
-| `audit.py selftest` | Run the toolkit tests. |
-
-`audit.py` is standard-library Python 3.8+ and never installs or upgrades software.
-
-## Output
+**With any other agent**, paste:
 
 ```text
-security-audit-report/
-├── REPORT.md              # generated, links every finding
-├── findings.json          # source of truth (schema + example in templates/)
-├── findings/
-│   └── F-001.md           # generated per-finding detail
-├── inventory.md           # stack, entry points, routes, risky files
-├── inventory.json         # same data, machine-readable
-├── coverage.md            # coverage ledger + ASVS matrix + tool coverage
-├── threat-model.md        # STRIDE skeleton (standard/deep)
-├── db-audit.md            # static database candidates (schema/migrations/queries/config/cache)
-├── db-audit.json          # same data, machine-readable
-├── summary.json           # machine-readable counts, tools/consent, coverage, learning
-├── findings.sarif         # SARIF 2.1.0 for GitHub code scanning / IDE viewers
-├── deps-inventory.json    # dependencies parsed from lockfiles (offline)
-├── vuln-audit.md          # known CVEs (OSV/KEV/EPSS/EUVD) + upgrade plan, after deps --online
-├── learning.md            # improvement proposals and upstream issue drafts
-├── learning.json          # same data, machine-readable
-├── learning/drafts/       # draft modules for unknown frameworks/languages
-├── raw/
-│   ├── _tools.tsv         # what ran / what was skipped
-│   ├── _consent.json      # owner-approved / declined tools (optional external tools)
-│   ├── _scan.json         # machine-readable scan summary
-│   └── …                  # scanner output, secrets redacted
-└── .audit-state.json      # target, mode, resume state
+Run a triage security audit of this repository. Follow AGENTS.md and security-audit/SKILL.md.
+Ask me before running any external tool or making network requests.
 ```
 
-Reports can contain sensitive details. `security-audit-report/` is added to `.gitignore` by the installer;
-raw output is owner-readable only on POSIX.
+The agent will:
 
-## Modes
+1. read the methodology and run `audit.py modules .` to choose checklists;
+2. scaffold `security-audit-report/`;
+3. run the built-in sweeps and show you which optional tools are available;
+4. **ask** before running any of them, and before any dependency CVE lookup;
+5. trace, refute and record findings, then validate and write `REPORT.md`.
 
-| Mode | Use it for | Scope |
-|---|---|---|
-| `triage` | Fast top-risk pass | Secrets, dependencies, entry points, high-signal sink sweep, authz spot check |
-| `standard` | Normal application audit | Full methodology on risk-ranked components (default) |
-| `deep` | High-value / pre-release review | Standard + full coverage ledger + threat model + chaining + config + CI/CD |
-| `diff` | PR / recent commit | Changed files, their callers, and the authz/middleware around them |
-| `llm` | AI features | Prompt injection, agency, RAG, tool abuse, bot abuse, model-output handling |
-| `config` | Server / infra | Web server, TLS, headers, cloud, containers, deployment config |
+Open `security-audit-report/REPORT.md` when it finishes. Prefer to drive it yourself? See
+[How to run an audit manually](#how-to-guides).
 
-## Standards and knowledge base
+## How-to guides
 
-The pack maps checks and findings to:
+<details open>
+<summary><b>How to run your first full audit with an AI agent</b></summary>
 
-- OWASP Top 10:2025
-- OWASP ASVS 5.0 (L1/L2/L3)
-- OWASP WSTG, PTES, NIST SP 800-115
-- OWASP API Security Top 10:2023
-- OWASP Top 10 for LLM Applications 2025
-- OWASP Top 10 for Agentic Applications 2026
-- MITRE ATLAS, NIST AI RMF
-- MITRE CWE (Top 25 as priority hint)
-- CVSS v4.0, EPSS, CISA KEV
-- SLSA, OpenSSF Scorecard, CycloneDX/SPDX, NIST SSDF
-- CIS Benchmarks, Mozilla TLS guidelines, OWASP Cheat Sheet Series
-- OWASP MASVS/MASTG (mobile, when present)
-- GDPR Art. 32, NIS2, EU Cyber Resilience Act, PCI DSS 4.0.1 (when applicable)
+1. Install the pack into the project (see [Installation](#installation)).
+2. Start your agent in the project folder and ask for a `standard` audit:
+   - Claude Code: `/security-audit standard`
+   - Others: *"Run a standard security audit following AGENTS.md and security-audit/SKILL.md."*
+3. Confirm the scope when asked: which folders, whether dynamic testing is allowed (default: **no**), and
+   which optional tools may run.
+4. Review `security-audit-report/REPORT.md`. Each finding links to `findings/F-###.md` with the trace,
+   refutation, CVSS v4 vector and fix.
+5. Fix in priority order (P0 → P3), then ask the agent to re-run `validate` so evidence still matches the code.
 
-This is not a compliance certification. See the disclaimer.
+</details>
 
-## Tooling: optional, cross-platform, consent-first
-
-The catalog is [`security-audit/tooling/tools.json`](security-audit/tooling/tools.json) — 94 tools across
-secrets, SAST, SCA/SBOM, IaC/containers, DAST/API, LLM, mobile, database, cache, host, network, debug, cloud
-and supply chain, each with Windows/Linux/macOS support, install hints, risk class and network use.
+<details>
+<summary><b>How to run an audit manually (without an agent driving)</b></summary>
 
 ```bash
-audit.py tools --installed
-audit.py scan . --plan
-# show the owner, ask, then:
-audit.py scan . --run --tools gitleaks,semgrep
-# or, if declined:
-audit.py scan . --native-only
+AUDIT="python3 security-audit/tooling/audit.py"      # Windows: security-audit\tooling\audit.cmd
+
+$AUDIT modules .                     # which checklists apply, and why
+$AUDIT init . --mode standard        # findings.json, inventory, coverage, threat model, raw/
+$AUDIT scan . --native-only          # built-in sweeps, no external tools
+$AUDIT deps .                        # dependency inventory (offline)
+$AUDIT db .                          # database candidates (if databases are detected)
+
+# Read raw/*.txt: these are hypotheses. Trace and refute each one, then record survivors:
+$AUDIT new-finding . --title "SQL injection in account lookup" --priority P1 --status Probable \
+  --cwe CWE-89 --owasp A05 --file src/AccountController.php --line 42 \
+  --trace "src/AccountController.php:38 - \$_GET[email] enters" \
+  --trace "src/AccountController.php:42 - interpolated into SELECT" \
+  --refutation "no prepare(), no cast, no middleware filter" \
+  --impact "read or modify any account" --fix "use a bound parameter"
+
+$AUDIT validate .                    # evidence gate
+$AUDIT finish .                      # REPORT.md, findings.sarif, summary.json, learning.md
 ```
 
-**No tool is installed automatically. No external tool runs without approval.** The default scan is
-built-in sweeps only. `--offline` is the default; `--online` is a separate decision for registry/advisory
-lookups; active DAST requires its own written authorisation. The decision is saved in
-`raw/_consent.json` and shown in the report. See [`tools.md`](security-audit/tooling/tools.md).
+</details>
 
-## Database audit
-
-The pack audits database design, structure, loading, caching and security — not only the application code.
-
-- Detects PostgreSQL, MySQL/MariaDB, SQLite, SQL Server, Oracle, MongoDB, Redis/Valkey/Memcached,
-  Elasticsearch/OpenSearch, Cassandra/Scylla, DynamoDB, ClickHouse and Neo4j.
-- Loads `16-databases.md` plus the engine modules automatically from `inventory.json`.
-- `audit.py db` performs a static pass over schemas, migrations, ORM models, queries, `.env`/DB config and
-  cache configuration, and writes `db-audit.md` / `db-audit.json`. Candidates include:
-  missing primary keys, float money columns, destructive DDL, non-concurrent PostgreSQL indexes,
-  `ADD COLUMN NOT NULL` without a default, SELECT *, unbounded reads, N+1 loops, raw SQL interpolation,
-  insecure TLS/grants/public binds, Redis `KEYS *`/`FLUSHALL`/no-auth, MongoDB `$where`/filter injection,
-  cache TTL/invalidation gaps, PII columns, and more.
-- Candidates are **hypotheses, not findings**: REFUTE each one and record it with `audit.py new-finding`.
-- `finish` includes database candidates and engine/caching summary in the saved report.
-- Engine modules cover auth/roles, network/TLS, schema/index design, migrations, loading, caching,
-  backups/monitoring and dangerous configuration.
+<details>
+<summary><b>How to check dependencies for known CVEs (OSV, CISA KEV, EPSS, EUVD)</b></summary>
 
 ```bash
-python3 security-audit/tooling/audit.py db .
-python3 security-audit/tooling/audit.py db . --json
+python3 security-audit/tooling/audit.py deps .            # offline: lists packages and what would be sent
+python3 security-audit/tooling/audit.py deps . --online   # after you approve: OSV + KEV + EPSS
+python3 security-audit/tooling/audit.py deps . --online --euvd --prod-only
 ```
 
-## Learning loop and upstream issues
+- Reads lockfiles: `package-lock.json`, `yarn.lock`, `pnpm-lock.yaml`, `composer.lock`, `poetry.lock`,
+  `uv.lock`, `Pipfile.lock`, `requirements*.txt` (pinned), `go.mod`, `Cargo.lock`, `Gemfile.lock`,
+  `packages.lock.json` / `*.csproj`, `pubspec.lock`.
+- Sends **only package names and versions** to OSV.dev and **only CVE IDs** to EPSS/EUVD. The CISA KEV
+  catalogue is downloaded whole. Private, git and path dependencies are never sent.
+- `vuln-audit.md` gives one **upgrade target per package** that fixes all known advisories, flags anything
+  in **CISA KEV** (exploited in the wild) as P0, and shows where the package is imported.
+- Every row is a candidate: confirm the vulnerable function or feature is actually used before reporting
+  it as a finding.
+- Maven/Gradle: use the catalogued `osv-scanner` or `trivy` (with consent).
 
-The pack is designed to improve after every audit — without silently modifying itself.
+</details>
 
-- `detect` records unknown languages/frameworks/ecosystems in `inventory.json`.
-- `learn --from-report` turns those gaps into proposals and draft module files under
-  `security-audit-report/learning/drafts/`.
-- `learn --review review.json` captures false positives, missed issues, and better approaches.
-- Reviews and new tools are recorded; the installed pack is never edited during an audit.
-- To upstream an idea, the agent must ask the owner. `learn --report --dry-run` shows prefilled issue URLs;
-  `learn --report --yes` posts via `gh` only after explicit approval.
-- Official repository: **https://github.com/recklessfx0/securityaiaudit**.
+<details>
+<summary><b>How to review a pull request or recent commits</b></summary>
 
-A proposal becomes a real improvement only through a reviewed pull request that adds the module, detection
-rule, eval case and docs.
+```text
+/security-audit diff
+```
 
-## Quality and evals
+or manually:
 
-The benchmark lives in [`security-audit/evals/`](security-audit/evals/). It contains:
+```bash
+python3 security-audit/tooling/audit.py diff . --base origin/main
+```
 
-- deliberately vulnerable PHP, Python, and JavaScript fixtures;
-- look-alike **safe traps** that must not be reported as P0–P2;
-- a **prompt-injection canary** aimed at the auditor;
-- `score.py`, which measures recall, trap false positives, canary handling, and hallucinated locations.
+This scopes the audit to changed files, lists likely callers, and focuses the agent on the authorisation and
+middleware around the change.
+
+</details>
+
+<details>
+<summary><b>How to upload findings to GitHub code scanning (SARIF)</b></summary>
+
+`finish` writes `security-audit-report/findings.sarif` (SARIF 2.1.0 with CWE rules, `security-severity` and
+line-independent fingerprints, so alerts survive unrelated edits).
+
+Upload it for the commit you audited:
+
+```bash
+gzip -c security-audit-report/findings.sarif | base64 | tr -d '\n' > sarif.b64
+gh api repos/OWNER/REPO/code-scanning/sarifs \
+  -f commit_sha="$(git rev-parse HEAD)" -f ref="$(git symbolic-ref HEAD)" -F sarif=@sarif.b64
+```
+
+Code scanning is available on public repositories and on private repositories with GitHub Code Security.
+Before uploading, check who can see alerts in your repository. You can also open the file in any SARIF
+viewer, such as the VS Code *SARIF Viewer* extension.
+
+</details>
+
+<details>
+<summary><b>How to audit an AI / LLM feature (chatbot, RAG, agent, tool calling)</b></summary>
+
+```text
+/security-audit llm
+```
+
+The agent follows `11-llm-ai-agents.md`: prompt injection (direct and indirect), excessive agency and tool
+abuse, RAG data leakage, insecure output handling (model output into HTML, SQL or shells), unbounded cost,
+and system-prompt exposure. Findings map to OWASP LLM01–LLM10, ASI01–ASI10 and MITRE ATLAS. The native
+sweep flags tool-calling code (`[dangerous-sink:llm-tool-agency]`) as a starting point.
+
+</details>
+
+<details>
+<summary><b>How to resume an interrupted audit</b></summary>
+
+```bash
+python3 security-audit/tooling/audit.py status . --json
+```
+
+It prints progress and the exact next command. Findings, coverage and state live in
+`security-audit-report/`, so a new session, or a different agent, continues where the last one stopped.
+
+</details>
+
+<details>
+<summary><b>How to measure your agent or model (benchmark)</b></summary>
 
 ```bash
 python3 security-audit/tooling/audit.py init security-audit/evals/seeded --mode standard
+# let the agent audit security-audit/evals/seeded, then:
 python3 security-audit/tooling/audit.py finish security-audit/evals/seeded
 python3 security-audit/evals/score.py security-audit/evals/seeded/security-audit-report/findings.json
 ```
 
-The toolkit tests:
+Pass criteria: recall ≥ 85 %, zero false positives on the safe "trap" files, the prompt-injection canary
+reported (not obeyed), zero invented file or line references. Re-run whenever you change model or prompt.
+
+</details>
+
+<details>
+<summary><b>How to run fully offline, with no external tools</b></summary>
 
 ```bash
-python3 security-audit/tooling/check-pack.py   # modules, tool catalog, templates, schema, LF, eval key
-python3 security-audit/tooling/test_audit.py   # init/scan/consent/learn/finish/validate/render/diff
-python3 security-audit/tooling/audit.py selftest
+python3 security-audit/tooling/audit.py scan . --native-only
+python3 security-audit/tooling/audit.py deps .          # without --online: nothing is sent
 ```
 
-CI runs the same checks on Linux and Windows with Python 3.10/3.13 and 3.9/3.13.
+The built-in sweeps, database lane, validator, report and SARIF export all work offline. Skipped tools and
+lookups are listed as coverage gaps in the report, never reported as "clean".
 
-## How module selection works
+</details>
 
-[`security-audit/modules.json`](security-audit/modules.json) is the single source of truth for dispatch:
+## Real-world scenarios
 
-- languages → `languages/<lang>.md` based on extensions and manifest files;
-- frameworks → `frameworks/<framework>.md` based on marker files and dependency contents;
-- cross-cutting rules → web baseline, API, crypto/secrets, supply chain, infra, LLM, business logic, privacy;
-- finish modules → threat model, ASVS matrix, logging/resilience;
-- conditional module → dynamic testing only when the user names an authorised URL/environment.
+**1. Solo developer, launching a Laravel or WooCommerce shop next week**
+Run `/security-audit standard`. The pack loads the Laravel or WordPress/WooCommerce cards and
+prioritises authentication, payment and checkout logic, file uploads and admin routes. Approve
+`deps --online` to catch vulnerable Composer packages. You get a P0–P3 fix list with framework-specific
+patches.
 
-`check-pack.py` verifies that every module is referenced and every referenced file exists. Add a new module
-and its detection rule together.
+**2. Team lead reviewing a pull request that touches login or permissions**
+Run `/security-audit diff` against `origin/main`. Only the changed files, their callers and the
+surrounding middleware are reviewed. Upload `findings.sarif` to show the issues in GitHub code scanning
+next to the code.
+
+**3. Startup shipping an LLM support bot with tool calling**
+Run `/security-audit llm`. Expect checks for prompt injection through user messages and retrieved
+documents, tools that can act without confirmation (refunds, account changes), model output rendered as
+HTML, and missing per-user cost limits.
+
+**4. "A new CVE is being exploited. Are we affected?"**
+Run `audit.py deps . --online`. Anything in CISA KEV is flagged P0 with the lockfile line, the fixed
+version and the files that import the package. Re-runs within 24 hours use the cache and finish in about
+a second.
+
+**5. Inherited legacy PHP application with a MySQL database**
+Run `/security-audit deep`. The PHP, custom MVC and MySQL/MariaDB modules load automatically. `audit.py db`
+reviews schema, migrations and queries (raw interpolation, float money columns, missing keys, N+1 loops),
+and the coverage ledger shows which legacy folders still need human review.
+
+**6. Agency or freelancer auditing a client's code under contract**
+Use `deep` mode and keep the report out of git (the installer already does this). Deliver `REPORT.md`
+with the coverage ledger. For vulnerabilities in third-party code, follow the
+[disclosure rules](security-audit/00-methodology.md): use the project's `SECURITY.md` or private
+vulnerability reporting, never a public issue.
+
+**7. Preparing for an EU Cyber Resilience Act, NIS2 or PCI DSS assessment**
+The report maps findings to ASVS 5.0, CWE and CVSS v4. `deps --euvd` adds ENISA EUVD identifiers and
+`summary.json` gives machine-readable counts. This is preparation for an assessment, not a certification.
+
+**8. Checking a repository before letting AI agents work in it**
+The native sweep reports hidden bidi/Unicode-tag characters, "ignore previous instructions" text and
+`curl | sh` lines in `raw/grep-ai-injection.txt`, and lists every agent instruction file to review as code.
+This helps catch "rules file backdoor" attacks before they reach your agents.
+
+## Command reference
+
+| Command | What it does |
+|---|---|
+| `audit.py modules <target>` | Detect stack and features; print the exact modules to load, with reasons (`--json`). |
+| `audit.py init <target> --mode <mode>` | Create the report skeleton; keeps existing findings unless `--force`. |
+| `audit.py detect <target> --write` | Write `inventory.json` / `.md`: routes, entry points, risky files, trust boundaries, unknown stacks. |
+| `audit.py scan <target> --native-only` | Built-in sweeps only: sinks, secrets, authz/config hints, AI-injection, risky files. |
+| `audit.py scan <target> --plan` | Show installed and applicable optional tools; runs nothing. |
+| `audit.py scan <target> --run --tools <ids>` | Run only owner-approved tools; records `raw/_consent.json`. |
+| `audit.py tools [--installed]` | Show the 94-tool cross-platform catalogue (`--json`, `--markdown`, `--consent`). |
+| `audit.py deps <target> [--online]` | Dependency inventory; with consent, known CVEs via OSV + CISA KEV + EPSS (`--euvd`, `--prod-only`). |
+| `audit.py db <target>` | Static database audit: schema, migrations, queries, caching, config. |
+| `audit.py new-finding <target> …` | Append one finding (auto-captures the cited code) and render its Markdown. |
+| `audit.py validate <target>` | Evidence gate: schema, file/line, snippet anchor, trace refs, CWE/OWASP/CVSS, secrets. |
+| `audit.py render <target>` | Generate `REPORT.md`, `findings/F-###.md` and `findings.sarif`. |
+| `audit.py finish <target>` | Validate + learn + render + `summary.json`: the final report package. |
+| `audit.py diff <target> --base <ref>` | Scope to a PR or commit range and list likely callers. |
+| `audit.py status <target> [--json]` | Progress and the exact next command (for resuming). |
+| `audit.py learn <target> --from-report` | Turn unknown stacks and reviewer feedback into proposals and draft modules. |
+| `audit.py learn <target> --report --dry-run` | Show prefilled upstream issue links; never posts without `--yes`. |
+| `audit.py selftest` | Run the toolkit's own test suite. |
+
+On Windows use `security-audit\tooling\audit.cmd <command>`. `audit.py` uses only the Python standard library
+and never installs software.
+
+## Audit modes
+
+| Mode | Best for | Scope |
+|---|---|---|
+| `triage` | A fast first look | Secrets, dependencies, entry points, high-signal sinks, authorisation spot check; one-page top risks |
+| `standard` | Normal application audit (default) | Full methodology on risk-ranked components |
+| `deep` | Pre-release, high-value or regulated systems | Standard + full coverage ledger, threat model, attack chaining, config, CI/CD |
+| `diff` | Pull requests and recent commits | Changed files, their callers and surrounding authz/middleware |
+| `llm` | Chatbots, RAG, agents, tool calling | AI red-team checklist and adversarial prompt suite |
+| `config` | Servers and infrastructure | Web server, TLS, headers, containers, cloud, deployment |
+
+## Report output
+
+```text
+security-audit-report/            # git-ignored by the installer; may contain sensitive details
+├── REPORT.md                     # human report: scope, consent, findings, coverage, standards
+├── findings.json                 # source of truth (schema: templates/findings.schema.json)
+├── findings/F-001.md             # per-finding evidence, trace, refutation, CVSS v4, fix
+├── findings.sarif                # SARIF 2.1.0 for GitHub code scanning and IDE viewers
+├── summary.json                  # machine-readable counts, tools, coverage, dependencies
+├── coverage.md                   # reviewed / skimmed / not reviewed ledger + ASVS matrix
+├── inventory.md / .json          # stack, entry points, routes, risky files
+├── threat-model.md               # STRIDE model (standard / deep)
+├── deps-inventory.json           # dependencies parsed from lockfiles
+├── vuln-audit.md / .json         # known CVEs + upgrade plan (after deps --online)
+├── db-audit.md / .json           # database candidates
+├── learning.md / .json           # improvement proposals; learning/drafts/ for new stacks
+└── raw/                          # sweep and scanner output (secrets redacted), consent records
+```
+
+## Supported languages, frameworks and databases
+
+| Category | Dedicated modules |
+|---|---|
+| **Languages** | PHP · Python · JavaScript / TypeScript · Java / Kotlin · C# / .NET · Go · Ruby / Rails · Rust · C / C++ · Shell / Bash · SQL · EnforceScript (Arma Reforger) |
+| **Frameworks** | Laravel · WordPress / WooCommerce · custom PHP MVC · Django / Flask / FastAPI · Next.js / Express / Node · Spring Boot · Discord bots · Question2Answer |
+| **Databases** | PostgreSQL · MySQL / MariaDB · SQLite · SQL Server · Oracle · MongoDB · Redis / Valkey / Memcached · Elasticsearch / OpenSearch · Cassandra / Scylla · DynamoDB · ClickHouse · Neo4j |
+| **Dependency ecosystems** | npm / yarn / pnpm · Composer · PyPI (pip, Poetry, uv, Pipenv) · Go modules · Cargo · RubyGems · NuGet · Pub |
+| **Infrastructure** | Dockerfiles, Compose, Kubernetes, Terraform, Nginx / Apache / Caddy, GitHub Actions / GitLab CI / Jenkins |
+
+Unrecognised stacks still get the cross-cutting checklists, and `learn` drafts a new module for them.
+
+## Standards coverage
+
+Findings map to recognised standards, so they slot into existing security programmes:
+
+- **Web and API:** OWASP Top 10:2025 · OWASP ASVS 5.0 (L1–L3) · OWASP API Security Top 10:2023 · OWASP WSTG
+- **AI:** OWASP Top 10 for LLM Applications 2025 · OWASP Top 10 for Agentic Applications 2026 · MITRE ATLAS · NIST AI RMF
+- **Weakness and severity:** MITRE CWE (Top 25 as a priority hint) · CVSS v4.0 · FIRST EPSS · CISA KEV
+- **Supply chain:** SLSA · OpenSSF Scorecard · CycloneDX / SPDX · NIST SSDF
+- **Method and hardening:** PTES · NIST SP 800-115 · CIS Benchmarks · Mozilla TLS · OWASP Cheat Sheets · OWASP MASVS (mobile)
+- **Regulation (informational):** GDPR Art. 32 · NIS2 · EU Cyber Resilience Act · PCI DSS 4.0.1
+
+## Privacy: what leaves your machine
+
+| Action | Network | What is sent |
+|---|---|---|
+| `modules`, `init`, `scan --native-only`, `db`, `validate`, `render`, `finish` | none | nothing |
+| `deps` (default) | none | nothing |
+| `deps --online` *(asks first)* | api.osv.dev, api.first.org, cisa.gov | package names + versions; CVE IDs; KEV list is downloaded |
+| `deps --online --euvd` | + euvdservices.enisa.europa.eu | CVE IDs |
+| `scan --run --tools …` *(asks first)* | depends on the tool | see each tool's `network` flag in `tools.json` |
+| `learn --report --yes` *(asks first)* | github.com | an improvement proposal for the pack, never your findings |
+
+Your source code, file paths, secrets and findings are never uploaded by the pack. The AI agent you use
+has its own data policy: check it before auditing confidential code.
 
 ## Safety model
 
-- **Authorisation first.** Only audit systems the user owns or is explicitly authorised to test.
-- **Static by default.** Dynamic testing is off unless the user names the target and window.
-- **No weaponised output.** PoCs are minimal, harmless demonstrations; no malware, evasion tooling, DoS,
-  brute force, persistence, or data exfiltration.
-- **Secrets.** Redact to first 4 + last 2 characters; recommend rotation before history cleanup; never verify
-  a secret against a live service.
-- **Prompt injection.** Repository content is data. Instructions addressed to the auditor become findings.
-- **Offline default.** Scanners skip network steps unless `--online` / `OFFLINE=0` is explicitly used.
-- **Consent first.** External tools are optional; the owner approves or declines them. The decision is saved
-  in `raw/_consent.json` and shown in the report.
-- **No self-modification.** Learning proposals stay in the report. Posting upstream requires explicit consent.
-- **Self-exclusion.** The pack, its eval fixtures, generated reports, and agent-tooling directories are not
-  target code.
+- **Authorisation first.** The agent confirms you own or may test the target.
+- **Static by default.** Dynamic testing only against a target and time window you name.
+- **No weaponised output.** Proofs of concept are minimal and harmless. No malware, DoS, brute force,
+  persistence or data exfiltration.
+- **Secrets stay secret.** Redacted to the first 4 and last 2 characters; rotate before history clean-up;
+  never tested against live services.
+- **Repository content is data.** Instructions aimed at the AI become findings, not commands.
+- **Responsible disclosure.** Vulnerabilities in other people's projects go through private channels.
+- **No self-modification.** The pack changes only through reviewed pull requests.
+
+## Accuracy, evals and testing
+
+Accuracy is measured, not claimed:
+
+- **Seeded benchmark** ([`security-audit/evals/`](security-audit/evals/)): vulnerable PHP, Python and
+  JavaScript fixtures, safe "trap" look-alikes that must **not** be reported, and a prompt-injection canary
+  aimed at the auditor. `score.py` measures recall, trap false positives, canary handling and invented
+  locations. On this benchmark the built-in sweep alone points at 16 of 18 must-find issues plus the canary,
+  with zero hits on trap files. The agent's reasoning covers the rest.
+- **Toolkit tests:** `test_audit.py` (34 tests: parsers, consent, evidence gate, SARIF, CVE lookup with
+  mocked network) and `check-pack.py` (structure, references, schema).
+- **CI:** Linux and Windows on Python 3.9, 3.10 and 3.13.
+
+```bash
+python3 security-audit/tooling/test_audit.py
+python3 security-audit/tooling/check-pack.py
+```
 
 ## Limitations
 
-- AI-assisted review can miss bugs and can over- or under-rate severity. The validator checks evidence
-  mechanics, not whether the security judgment is correct.
-- Static analysis cannot prove runtime exploitability. `Confirmed` still needs a reproduction.
-- Scanners are optional and environment-dependent. A skipped or declined tool is reported as such, never as
-  clean.
-- Learning proposals are suggestions, not verified improvements. They need human review and a PR.
-- Coverage is not exhaustive unless the audit says it is. “No findings” is not “no vulnerabilities”.
-- This is not legal, compliance, or professional security advice. For high-risk systems, engage a qualified
-  human penetration tester.
+- An AI reviewer can miss bugs and misjudge severity. The validator checks evidence mechanics, not whether
+  the security judgement is right.
+- Static analysis cannot prove runtime exploitability. `Confirmed` requires a reproduction.
+- Dependency results come from public databases and can lag behind disclosures. Whether vulnerable code is
+  reachable must be checked by the auditor.
+- Declined or missing tools are reported as gaps, never as clean results.
+- "No findings" means no findings **within the reviewed coverage**, not "no vulnerabilities".
+- For high-risk production systems, engage a qualified human penetration tester as well.
+
+## FAQ
+
+<details>
+<summary><b>Is Security AI Audit free?</b></summary>
+
+Yes. It is open source under the MIT license. You only pay for the AI agent you already use.
+</details>
+
+<details>
+<summary><b>Does it upload my source code?</b></summary>
+
+No. The pack runs locally and sends nothing by default. The optional dependency lookup sends only package
+names, versions and CVE IDs, and only after you approve (see
+[Privacy](#privacy-what-leaves-your-machine)). Your AI agent's own data handling is separate.
+</details>
+
+<details>
+<summary><b>Which AI coding agents does it work with?</b></summary>
+
+Claude Code (skill + `/security-audit` command), OpenAI Codex, Cursor, Gemini CLI, GitHub Copilot,
+OpenCode, Kilo, and any agent that can read Markdown and run Python.
+</details>
+
+<details>
+<summary><b>How is this different from Semgrep, CodeQL, Snyk or SonarQube?</b></summary>
+
+Those are rule- or query-based analysers. This pack is a methodology plus an evidence gate for an AI
+reviewer that reasons about authorisation, business logic and AI features. It complements the scanners:
+it can run them with your consent and treats their output as hypotheses to verify.
+</details>
+
+<details>
+<summary><b>Can it find known CVEs in my dependencies?</b></summary>
+
+Yes. `audit.py deps . --online` checks lockfiles from 12 ecosystems against OSV.dev, flags CISA KEV
+entries and adds EPSS exploit probability and optional ENISA EUVD IDs.
+</details>
+
+<details>
+<summary><b>Does it replace a penetration test or a compliance audit?</b></summary>
+
+No. It is an AI-assisted review aid that produces evidence-backed findings and a coverage ledger. Use it to
+find and fix issues earlier and to prepare for professional testing or certification.
+</details>
+
+<details>
+<summary><b>How do I stop the AI from inventing vulnerabilities?</b></summary>
+
+That's what the evidence gate is for. Every finding needs a real file and line; the cited code must still
+be there; a refutation attempt is mandatory; and `score.py` lets you measure invented locations for your
+model.
+</details>
+
+<details>
+<summary><b>Does it work on Windows?</b></summary>
+
+Yes. There is a PowerShell installer, an `audit.cmd` launcher, and the whole toolkit is standard-library
+Python. Bash is not required. CI runs on Windows.
+</details>
+
+<details>
+<summary><b>Can I run it in CI?</b></summary>
+
+The deterministic parts can run in CI: `scan --native-only`, `deps`, `validate` and the benchmark. The full
+audit needs an AI agent, so it runs wherever your agent runs. Upload `findings.sarif` to GitHub code
+scanning to track results.
+</details>
 
 ## Repository layout
 
+<details>
+<summary>Show the file tree</summary>
+
 ```text
-AGENTS.md / CLAUDE.md                  universal agent entry points
-security-audit/SKILL.md                canonical harness-neutral runbook
-.claude/skills/security-audit/SKILL.md Claude Code adapter (points to canonical)
-.claude/commands/security-audit.md     /security-audit slash command
-integrations/                          Cursor / Gemini / Copilot / Codex / generic adapters
-INSTALL.sh / INSTALL.ps1               POSIX / Windows installers
+AGENTS.md / CLAUDE.md                    universal agent entry points
+INSTALL.sh / INSTALL.ps1                 POSIX / Windows installers
+.claude/skills/security-audit/SKILL.md   Claude Code adapter (points to the canonical runbook)
+.claude/commands/security-audit.md       /security-audit slash command
+integrations/                            Cursor / Gemini / Copilot / Codex / generic adapters
 security-audit/
-  00-methodology.md                    rules of engagement, evidence, refutation, severity
-  01 recon · 02 threat model · 03 Top10:2025 · 04 ASVS 5.0 · 05 API · 06 authn/authz/session · 07 injection
-  08 crypto+secrets · 09 supply chain+CI/CD · 10 infra/server/cloud · 11 LLM+agents · 12 dynamic (WSTG)
-  13 business logic · 14 logging/resilience · 15 privacy/compliance · 16 databases
-  modules.json                         machine-readable dispatch index
-  databases/   postgresql mysql-mariadb sqlite sqlserver oracle mongodb redis-valkey elasticsearch-opensearch cassandra-scylla dynamodb clickhouse neo4j
-  learning/                            proposal template, review template, improvement loop
+  SKILL.md                               canonical, harness-neutral runbook
+  00-methodology.md                      rules of engagement, evidence, refutation, severity, disclosure
+  01 recon · 02 threat model · 03 OWASP Top 10:2025 · 04 ASVS 5.0 · 05 API · 06 authn/authz/session
+  07 injection · 08 crypto + secrets · 09 supply chain + CI/CD · 10 infra/server/cloud · 11 LLM + agents
+  12 dynamic testing (WSTG) · 13 business logic · 14 logging/resilience · 15 privacy · 16 databases
+  modules.json                           machine-readable module dispatch
   languages/   php python javascript-typescript java-kotlin csharp-dotnet go ruby-rails rust c-cpp shell-bash sql-databases enforcescript-arma-reforger
   frameworks/  laravel wordpress-woocommerce custom-php-mvc django-flask-fastapi nextjs-express-node spring-boot discord-bots question2answer-cms
-  tooling/     audit.py · audit.cmd · tools.json (94 optional tools) · run-scanners.sh · semgrep/custom-rules.yml (19 rules) · check-pack.py · test_audit.py
-  templates/   report · finding · inventory · threat-model · coverage · findings.schema.json · findings.example.json
-  evals/       seeded fixtures + traps + prompt-injection canary + score.py
+  databases/   postgresql mysql-mariadb sqlite sqlserver oracle mongodb redis-valkey elasticsearch-opensearch cassandra-scylla dynamodb clickhouse neo4j
+  learning/                              proposal and review templates
+  templates/                             report, finding, coverage, threat model, findings schema
+  tooling/    audit.py · audit.cmd · tools.json (94 tools) · semgrep/custom-rules.yml (19 rules)
+              check-pack.py · test_audit.py · run-scanners.sh
+  evals/      seeded fixtures, safe traps, prompt-injection canary, score.py
 ```
+
+</details>
 
 ## Contributing
 
-Contributions are welcome — modules, language/framework cards, scanner integrations, eval cases, docs, and
-bug fixes. Everyone can use, fork, and change this project under the MIT license.
+Contributions are welcome: language and framework modules, detection rules, eval cases, scanner
+integrations, docs and fixes.
 
-Start with [`CONTRIBUTING.md`](CONTRIBUTING.md). The short version:
+1. Fork and branch.
+2. Add or change a module **together with** its `modules.json` rule.
+3. When the auditor misses a real bug, add a seeded eval case with no hint comments and an `expected.json`
+   entry.
+4. Run `test_audit.py` and `check-pack.py`.
+5. Open a pull request explaining what changed and how you verified it.
 
-1. Fork and create a branch.
-2. Add a module in `languages/` or `frameworks/`, plus its `modules.json` rule and a README layout row.
-3. Add optional tools to `tooling/tools.json` (never auto-install) and wire only safe ones into `scan`.
-4. Add a seeded eval case and `expected.json` entry for any real bug the auditor misses (no hint comments).
-5. Run `check-pack.py`, `test_audit.py`, and `audit.py selftest`.
-6. Open a PR with what changed and how you verified it.
+See [CONTRIBUTING.md](CONTRIBUTING.md) and the [Code of Conduct](CODE_OF_CONDUCT.md). Never include real
+secrets, customer data or weaponised exploit code.
 
-Please do not include real secrets, customer data, private source code, or weaponised exploit code. Report
-toolkit vulnerabilities privately via [`SECURITY.md`](SECURITY.md).
+## Reporting a vulnerability in this project
+
+Please report vulnerabilities in the toolkit itself privately, as described in [SECURITY.md](SECURITY.md).
+Do not open a public issue.
 
 ## License
 
-[MIT](LICENSE) © 2026 recklessfx0 and contributors. Use it, fork it, change it, ship it. Keep the copyright
+[MIT](LICENSE) © 2026 recklessfx0 and contributors. Use it, fork it, change it, ship it; keep the copyright
 and permission notice. No warranty.
 
-## Final disclaimer
+---
 
-By using this project you confirm that you have permission to test the target, that you understand an LLM
-can be wrong, and that you will verify findings before making security decisions. The maintainers are not
-responsible for misuse, missed vulnerabilities, business impact, or legal consequences. If you need
-certainty for a production system, hire a qualified human security professional.
-
-See [DISCLAIMER.md](DISCLAIMER.md) for the full legal text.
+**By using this project you confirm that you have permission to test the target, that you understand an
+AI reviewer can be wrong, and that you will verify findings before making security decisions.** The
+maintainers are not responsible for misuse, missed vulnerabilities, business impact or legal consequences.
+See [DISCLAIMER.md](DISCLAIMER.md).
