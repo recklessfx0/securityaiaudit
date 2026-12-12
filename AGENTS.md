@@ -8,6 +8,7 @@ When the user asks for a security audit, pentest, vulnerability review or harden
 3. Run `python3 security-audit/tooling/audit.py modules <target>` (Windows:
    `security-audit\tooling\audit.cmd modules <target>`) and load ONLY the modules it lists (plus anything a
    manual probe proves is missing). Then `init`. If databases are detected, also run `audit.py db <target>`.
+   Run `audit.py deps <target>`; ask the owner before `deps --online` (sends package names+versions to OSV.dev).
 4. Before external tools: run `audit.py tools --installed` and `audit.py scan <target> --plan`, show the
    owner the optional tools, and ask. Default to `scan --native-only`; run `--run --tools <ids>` only after
    approval. Never install a tool or upload code/secrets.
