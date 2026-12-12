@@ -1,6 +1,18 @@
 # 09 — Supply Chain, Dependencies & CI/CD (A03, A08, SLSA, SSDF)
 
 ## Dependency audit (run what exists; cite tool output verbatim)
+**Built in, nothing to install:** `audit.py deps <target>` parses package-lock/npm-shrinkwrap, yarn.lock,
+pnpm-lock.yaml, composer.lock, poetry.lock, uv.lock, Pipfile.lock, requirements*.txt (pinned `==` only), go.mod,
+Cargo.lock, Gemfile.lock, NuGet packages.lock.json/.csproj and pubspec.lock into `deps-inventory.json` (offline).
+With the owner's consent, `--online` queries **OSV.dev** (aggregates GitHub Advisory DB, PyPI, npm, Packagist,
+Go, RustSec, RubyGems, NuGet, Maven …), flags **CISA KEV** (exploited in the wild) and adds **FIRST EPSS**
+(exploit probability); `--euvd` adds **ENISA EUVD** ids for EU/CRA reporting. Output: `vuln-audit.md` with an
+upgrade plan per package (one version that fixes all known advisories) and every advisory, merged across
+GHSA/GO/PYSEC/CVE aliases. Maven/Gradle (`pom.xml`, `build.gradle`) need `osv-scanner` or `trivy`.
+Not used for automated lookup: CVE.org/NVD (OSV already carries their CVE ids and CVSS; NVD is heavily
+rate-limited), CVE Details/OpenCVE (account/API token; better for ongoing product monitoring).
+Priority rule of thumb (`suggest_priority`): KEV → P0; CVSS ≥ 9 or EPSS ≥ 0.5 → P1; CVSS ≥ 7 or EPSS ≥ 0.1 →
+P1 direct / P2 transitive; dev-only one level lower. Then adjust by **reachability** — the lookup cannot know it.
 | Ecosystem | Commands |
 |---|---|
 | any | `osv-scanner --recursive .` · `trivy fs --scanners vuln,secret,misconfig,license .` · `grype dir:.` · `syft dir:. -o cyclonedx-json > sbom.cdx.json` |

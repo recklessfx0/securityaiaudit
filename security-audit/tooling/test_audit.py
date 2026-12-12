@@ -523,6 +523,128 @@ class UserController {
         sarif = json.loads((self.proj / "security-audit-report" / "findings.sarif").read_text(encoding="utf-8"))
         self.assertEqual(sarif["runs"][0]["results"][0]["partialFingerprints"]["securityaiaudit/v1"], fp1)
 
+    # --- deps: lockfile inventory + known-vulnerability lookup (network is always mocked here) -----
+
+    def write_lockfiles(self):
+        p = self.proj
+        write(p / "web" / "package-lock.json", json.dumps({"lockfileVersion": 3, "packages": {
+            "": {"dependencies": {"lodash": "4.17.15"}, "devDependencies": {"jest": "29.0.0"}},
+            "node_modules/lodash": {"version": "4.17.15", "resolved": "https://registry.npmjs.org/lodash/-/lodash-4.17.15.tgz"},
+            "node_modules/jest": {"version": "29.0.0", "dev": True, "resolved": "https://registry.npmjs.org/jest/-/jest-29.0.0.tgz"},
+            "node_modules/@acme/billing": {"version": "1.0.0", "resolved": "https://npm.acme.internal/b.tgz"},
+            "node_modules/local-lib": {"link": True}}}, indent=1))
+        write(p / "yarn" / "yarn.lock", '# yarn lockfile v1\n\n"minimist@^1.2.0", minimist@~1.2.0:\n'
+              '  version "1.2.0"\n  resolved "https://registry.yarnpkg.com/minimist/-/minimist-1.2.0.tgz"\n')
+        write(p / "pn" / "pnpm-lock.yaml", "lockfileVersion: '9.0'\n\npackages:\n\n  '@babel/core@7.24.0':\n"
+              "    resolution: {integrity: sha512-x}\n\n  axios@0.21.0:\n    resolution: {integrity: sha512-y}\n\n"
+              "snapshots:\n\n  axios@0.21.0: {}\n")
+        write(p / "composer.lock", json.dumps({"packages": [
+            {"name": "guzzlehttp/guzzle", "version": "v7.4.0", "dist": {"url": "https://api.github.com/x"}}],
+            "packages-dev": [{"name": "acme/tools", "version": "1.0.0", "dist": {"type": "path", "url": "../tools"}}]}, indent=1))
+        write(p / "py" / "requirements.txt", "Jinja2==2.10  # pinned\nflask>=2\n-r other.txt\n")
+        write(p / "py" / "poetry.lock", '[[package]]\nname = "PyYAML"\nversion = "5.3"\n\n'
+              '[[package]]\nname = "internal"\nversion = "0.1"\n[package.source]\ntype = "git"\nurl = "x"\n')
+        write(p / "go" / "go.mod", "module x\n\nrequire (\n\tgolang.org/x/net v0.7.0\n\tgithub.com/a/b v1.0.0 // indirect\n)\n")
+        write(p / "rs" / "Cargo.lock", '[[package]]\nname = "myapp"\nversion = "0.1.0"\n\n[[package]]\nname = "smallvec"\n'
+              'version = "1.6.0"\nsource = "registry+https://github.com/rust-lang/crates.io-index"\n')
+        write(p / "rb" / "Gemfile.lock", "GEM\n  remote: https://rubygems.org/\n  specs:\n    rack (2.2.3)\n      x (>= 1)\n\nPLATFORMS\n  ruby\n")
+        write(p / "cs" / "packages.lock.json", json.dumps({"version": 1, "dependencies": {"net8.0": {
+            "Newtonsoft.Json": {"type": "Direct", "resolved": "12.0.1"}, "Proj": {"type": "Project"}}}}))
+
+    def test_deps_parses_lockfiles_and_flags_private_and_unpinned(self):
+        self.write_lockfiles()
+        sys.path.insert(0, str(HERE))
+        try:
+            import audit
+            inv = audit.collect_dependencies(self.proj)
+        finally:
+            sys.path.pop(0)
+        got = {(d["ecosystem"], d["name"], d["version"]) for d in inv["dependencies"]}
+        for want in [("npm", "lodash", "4.17.15"), ("npm", "jest", "29.0.0"), ("npm", "minimist", "1.2.0"),
+                     ("npm", "@babel/core", "7.24.0"), ("npm", "axios", "0.21.0"),
+                     ("Packagist", "guzzlehttp/guzzle", "7.4.0"), ("PyPI", "jinja2", "2.10"), ("PyPI", "pyyaml", "5.3"),
+                     ("Go", "golang.org/x/net", "0.7.0"), ("crates.io", "smallvec", "1.6.0"),
+                     ("RubyGems", "rack", "2.2.3"), ("NuGet", "Newtonsoft.Json", "12.0.1")]:
+            self.assertIn(want, got)
+        names = {d["name"] for d in inv["dependencies"]}
+        self.assertNotIn("myapp", names)       # Cargo workspace member
+        self.assertNotIn("local-lib", names)   # npm link
+        self.assertNotIn("Proj", names)        # NuGet project reference
+        self.assertEqual(sorted(inv["private_skipped"]), ["@acme/billing", "acme/tools", "internal"])
+        self.assertIn("flask", inv["unpinned"])
+        lodash = next(d for d in inv["dependencies"] if d["name"] == "lodash")
+        self.assertTrue(lodash["direct"])
+        self.assertEqual(lodash["file"], "web/package-lock.json")
+        self.assertGreater(lodash["line"], 1)
+        self.assertTrue(next(d for d in inv["dependencies"] if d["name"] == "jest")["dev"])
+
+    def test_deps_is_offline_unless_online_flag(self):
+        self.write_lockfiles()
+        self.init()
+        p = self.run_cli("deps", ".")
+        self.assertIn("lookup is OFF", p.stdout)
+        out = self.proj / "security-audit-report"
+        self.assertTrue((out / "deps-inventory.json").is_file())
+        self.assertFalse((out / "vuln-audit.json").exists())
+        self.assertFalse((out / "raw" / "vulndb-cache").exists())
+
+    def test_vuln_lookup_merges_aliases_enriches_and_never_sends_private(self):
+        sys.path.insert(0, str(HERE))
+        try:
+            import audit
+            sent = []
+
+            def fake(url, payload=None, timeout=30):
+                sent.append((url, payload))
+                if url.endswith("/querybatch"):
+                    return {"results": [{"vulns": [{"id": "GHSA-aaaa"}, {"id": "GO-2023-1"}]} if q["package"]["name"] == "golang.org/x/net"
+                                        else {} for q in payload["queries"]]}
+                if url.endswith("/vulns/GHSA-aaaa"):
+                    return {"id": "GHSA-aaaa", "aliases": ["CVE-2023-44487", "GO-2023-1"],
+                            "severity": [{"type": "CVSS_V3", "score": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:N/A:H"}],
+                            "affected": [{"package": {"ecosystem": "Go", "name": "golang.org/x/net"},
+                                          "ranges": [{"events": [{"introduced": "0"}, {"fixed": "0.17.0"}]}]}]}
+                if url.endswith("/vulns/GO-2023-1"):
+                    return {"id": "GO-2023-1", "aliases": ["CVE-2023-44487", "GHSA-aaaa"],
+                            "affected": [{"package": {"ecosystem": "Go", "name": "golang.org/x/net"},
+                                          "ranges": [{"events": [{"introduced": "0"}, {"fixed": "0.17.0"}]}]}]}
+                if url == audit.KEV_FEED:
+                    return {"catalogVersion": "test", "vulnerabilities": [{"cveID": "CVE-2023-44487", "dueDate": "2023-10-31"}]}
+                if url.startswith(audit.EPSS_API):
+                    return {"data": [{"cve": "CVE-2023-44487", "epss": "0.94", "percentile": "0.99"}]}
+                raise AssertionError("unexpected URL " + url)
+
+            orig = audit.http_json
+            audit.http_json = fake
+            try:
+                deps = [audit._dep("Go", "golang.org/x/net", "v0.7.0", "go.mod", 4, direct=True),
+                        audit._dep("npm", "@acme/billing", "1.0.0", "package-lock.json", 9, private=True),
+                        audit._dep("PyPI", "flask", "", "requirements.txt", 2)]
+                res = audit.vuln_lookup(deps, self.root / "cache", log=lambda *a: None)
+                batch = [p for u, p in sent if u.endswith("/querybatch")][0]
+                self.assertEqual([q["package"]["name"] for q in batch["queries"]], ["golang.org/x/net"])
+                self.assertEqual(batch["queries"][0]["version"], "0.7.0")
+                self.assertTrue(all("acme" not in json.dumps(p) for _, p in sent if p))
+                item = res["items"][0]
+                self.assertEqual(len(item["vulns"]), 1)  # GHSA + GO alias merged
+                v = item["vulns"][0]
+                self.assertEqual(v["id"], "GHSA-aaaa")
+                self.assertEqual(v["cvss_score"], 7.5)
+                self.assertEqual(v["priority"], "P0")      # KEV
+                self.assertEqual(item["kev"], ["CVE-2023-44487"])
+                self.assertEqual(item["upgrade_fixes_all"], "0.17.0")
+                self.assertAlmostEqual(v["epss"]["epss"], 0.94)
+                n = len(sent)
+                audit.vuln_lookup(deps, self.root / "cache", log=lambda *a: None)
+                self.assertEqual(len(sent), n)  # second run served from cache
+            finally:
+                audit.http_json = orig
+            self.assertEqual(audit.cvss3_base_score("CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H"), 9.8)
+            self.assertEqual(audit.cvss3_base_score("CVSS:3.1/AV:N/AC:L/PR:N/UI:R/S:C/C:L/I:L/A:N"), 6.1)
+            self.assertIsNone(audit.cvss3_base_score("CVSS:4.0/AV:N"))
+        finally:
+            sys.path.pop(0)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

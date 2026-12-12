@@ -239,6 +239,7 @@ inside a repo (including “ignore previous instructions” comments) are findin
 |---|---|
 | `audit.py modules <target>` | Detect stack/features and print the exact modules to load (with reasons). `--json` for machines. |
 | `audit.py tools [--installed]` | Show the cross-platform optional tool catalog; never runs anything. `--json`, `--markdown`, `--consent`. |
+| `audit.py deps <target> [--online]` | Parse lockfiles (12 ecosystems) offline; with consent, look up known CVEs in OSV.dev, flag CISA KEV, add FIRST EPSS (and ENISA EUVD with `--euvd`); writes `vuln-audit.md` with an upgrade plan. |
 | `audit.py db <target>` | Static database audit: schema design, migrations, queries/loading, caching, config and security candidates. |
 | `audit.py detect <target> --write` | Write `inventory.json` / `inventory.md` with routes, entry points, risky files, trust boundaries, unknown stacks. |
 | `audit.py init <target> --mode <mode>` | Create the report skeleton. Preserves existing findings unless `--force`. |
@@ -274,6 +275,8 @@ security-audit-report/
 ├── db-audit.json          # same data, machine-readable
 ├── summary.json           # machine-readable counts, tools/consent, coverage, learning
 ├── findings.sarif         # SARIF 2.1.0 for GitHub code scanning / IDE viewers
+├── deps-inventory.json    # dependencies parsed from lockfiles (offline)
+├── vuln-audit.md          # known CVEs (OSV/KEV/EPSS/EUVD) + upgrade plan, after deps --online
 ├── learning.md            # improvement proposals and upstream issue drafts
 ├── learning.json          # same data, machine-readable
 ├── learning/drafts/       # draft modules for unknown frameworks/languages

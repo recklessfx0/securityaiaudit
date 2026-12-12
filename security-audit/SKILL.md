@@ -81,6 +81,8 @@ $AUDIT scan <target> --offline         # default: no network; built-in sweeps on
 $AUDIT scan <target> --plan            # show optional external tools, installed/applicable, no execution
 $AUDIT scan <target> --update-coverage # copy the tool table into coverage.md
 $AUDIT db <target>                     # static database design/migration/query/cache candidates
+$AUDIT deps <target>                   # offline: parse lockfiles -> deps-inventory.json, show what --online would send
+$AUDIT deps <target> --online          # with consent: known CVEs via OSV.dev + CISA KEV + FIRST EPSS (--euvd: ENISA)
 ```
 
 ### Ask before external tools (mandatory)
@@ -97,6 +99,12 @@ tooling.
    If the owner declines, run `$AUDIT scan <target> --native-only` and record that in `coverage.md`.
 5. `--offline` is the default. `--online` is a separate, explicit decision for tools that need registries or
    advisory services. Dynamic testing (`12-dynamic-testing-wstg.md`) is a third, separate authorisation.
+6. Known CVEs in dependencies: run `$AUDIT deps <target>` (offline) and show the owner what `--online` would
+   send (package names + versions to api.osv.dev, CVE ids to FIRST EPSS; the CISA KEV list is downloaded
+   whole). Private/non-registry packages, code and paths are never sent. Ask: “May I look up known
+   vulnerabilities for these N packages?” Only then run `$AUDIT deps <target> --online`. Each row in
+   `vuln-audit.md` is a candidate: check reachability (is the vulnerable function/feature used?) before
+   recording it with `new-finding` at the lockfile line. If declined, say so as a coverage gap.
 
 The consent decision is saved in `raw/_consent.json` and shown in the final report. A tool that was not
 installed or not approved is reported as skipped, never as clean.

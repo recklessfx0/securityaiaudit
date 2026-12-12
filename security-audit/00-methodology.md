@@ -28,6 +28,7 @@ $AUDIT init <target> --mode standard    # report skeleton: findings.json, covera
 $AUDIT scan <target> --plan             # propose external tools; ask the owner before running them
 $AUDIT scan <target> --native-only      # built-in sweeps only (no external tools)
 $AUDIT db <target>                      # static database design/migration/query/cache candidates
+$AUDIT deps <target> [--online]         # dependency inventory; with consent known CVEs (OSV + KEV + EPSS)
 $AUDIT new-finding <target> ...         # one finding as soon as it has a trace
 $AUDIT validate <target>                # schema + file:line evidence + secret redaction + consistency
 $AUDIT finish <target>                  # validate + learn + render + summary.json
@@ -124,6 +125,15 @@ Rate with CVSS v4.0 (vector string + score) then adjust by context and state why
 ## 7. Secrets handling
 If you find a live-looking secret: report location + type + redacted preview (first 4 / last 2 chars), recommend **rotate first, then purge history**
 (`git filter-repo`/BFG), and check logs/CI for usage. Never test credentials against third-party services.
+
+## 7a. Disclosure — informing the project author
+- Auditing your own project: the report is the notification; fix CISA KEV rows first, then by priority.
+- Auditing someone else's (authorised) project: **never** publish vulnerability details in a public issue, PR,
+  commit message, chat or the pack's upstream learning loop. Use the project's `SECURITY.md` contact or GitHub
+  private vulnerability reporting / a draft security advisory, send only what they need to reproduce and fix,
+  and agree a disclosure date (90 days is the common default; sooner if it is in CISA KEV and unpatched).
+- A known CVE in a dependency is already public; the project-specific fact (that *this* deployment is exposed
+  and reachable) is not — treat it as confidential like any other finding.
 
 ## 8. Reporting rules
 - Group by root cause; one finding per root cause, list all instances.
