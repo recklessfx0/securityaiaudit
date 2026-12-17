@@ -1,9 +1,10 @@
-# Security AI Audit — AI Security Audit Pack for Claude Code, Cursor, Codex & Gemini CLI
+# Security AI Audit Skill — AI Security Audit Pack for Claude Code, Cursor, Codex & Gemini CLI
 
 **Turn your AI coding agent into a disciplined application security reviewer.** Security AI Audit is an
 open-source, evidence-first security audit pack for LLM coding agents. It covers OWASP Top 10:2025, ASVS 5.0,
 CWE, CVSS v4, dependency CVE lookup (OSV, CISA KEV, EPSS) and SARIF output. It runs locally with no API key
 and no code upload.
+<img width="1920" height="1080" alt="owl-wallpaper" src="https://github.com/user-attachments/assets/d6e0ac5a-8a6d-427d-b133-44d28eb363b8" />
 
 [![CI](https://github.com/recklessfx0/securityaiaudit/actions/workflows/ci.yml/badge.svg)](https://github.com/recklessfx0/securityaiaudit/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
@@ -192,6 +193,7 @@ a previous install.
 | **Gemini CLI** | Copy `integrations/gemini/GEMINI.md` → `<project>/GEMINI.md` |
 | **GitHub Copilot** | Copy `integrations/copilot/copilot-instructions.md` → `<project>/.github/copilot-instructions.md` |
 | **OpenCode / Kilo / any agent** | Point it at `AGENTS.md` and `security-audit/SKILL.md` |
+| **Any MCP client** (Claude Desktop/Code, Cursor, VS Code Copilot, Windsurf, OpenCode) | Add the stdlib-only MCP server `integrations/mcp/audit_mcp.py`; external scanners and online CVE lookups ask the owner through the client first ([setup](integrations/mcp/README.md)) |
 
 Details: [`integrations/README.md`](integrations/README.md).
 
@@ -250,6 +252,7 @@ $AUDIT scan . --native-only          # built-in sweeps, no external tools
 # after the owner approves: --run --tools semgrep,gitleaks [--tool-timeout semgrep=900] [--no-cache]
 $AUDIT deps .                        # dependency inventory (offline)
 $AUDIT db .                          # database candidates (if databases are detected)
+$AUDIT coverage . --set app/ --status full   # coverage ledger: coverage.json -> coverage.md
 
 # Read raw/*.txt: these are hypotheses. Trace and refute each one, then record survivors:
 $AUDIT new-finding . --title "SQL injection in account lookup" --priority P1 --status Probable \
@@ -257,9 +260,14 @@ $AUDIT new-finding . --title "SQL injection in account lookup" --priority P1 --s
   --trace "src/AccountController.php:38 - \$_GET[email] enters" \
   --trace "src/AccountController.php:42 - interpolated into SELECT" \
   --refutation "no prepare(), no cast, no middleware filter" \
-  --impact "read or modify any account" --fix "use a bound parameter"
+  --impact "read or modify any account" --fix "use a bound parameter" \
+  --validation-plan "on staging: confirm the quote breaks the query"
+# ...and keep the refuted ones, so a resumed audit does not raise them again:
+$AUDIT reject . --candidate "string-built SQL in export()" --file src/ReportController.php --line 31 \
+  --reason "sort column allowlisted at :27; values bound at :33"
 
 $AUDIT validate .                    # evidence gate
+$AUDIT spotcheck .                   # pre-final semantic spot-check (P0/P1 + 3), then --record F-### --result pass
 $AUDIT finish .                      # REPORT.md, findings.sarif, summary.json, learning.md
 ```
 
@@ -466,9 +474,12 @@ security-audit-report/            # git-ignored by the installer; may contain se
 ├── REPORT.md                     # human report: scope, consent, findings, coverage, standards
 ├── findings.json                 # source of truth (schema: templates/findings.schema.json)
 ├── findings/F-001.md             # per-finding evidence, trace, refutation, CVSS v4, fix
+├── NEEDS-VALIDATION.md           # non-Confirmed findings + the check that would confirm/disprove each
+├── SPOT-CHECK.md                 # pre-final semantic spot-check checklist and results
 ├── findings.sarif                # SARIF 2.1.0 for GitHub code scanning and IDE viewers
 ├── summary.json                  # machine-readable counts, tools, coverage, dependencies
-├── coverage.md                   # reviewed / skimmed / not reviewed ledger + ASVS matrix
+├── coverage.json                 # coverage ledger, source of truth (schema: templates/coverage.schema.json)
+├── coverage.md                   # rendered ledger: reviewed / skimmed / not reviewed + ASVS matrix
 ├── inventory.md / .json          # stack, entry points, routes, risky files
 ├── threat-model.md               # STRIDE model (standard / deep)
 ├── deps-inventory.json           # dependencies parsed from lockfiles
@@ -646,7 +657,8 @@ security-audit/
   frameworks/  laravel wordpress-woocommerce custom-php-mvc django-flask-fastapi nextjs-express-node spring-boot discord-bots question2answer-cms
   databases/   postgresql mysql-mariadb sqlite sqlserver oracle mongodb redis-valkey elasticsearch-opensearch cassandra-scylla dynamodb clickhouse neo4j
   learning/                              proposal and review templates
-  templates/                             report, finding, coverage, threat model, findings schema
+  DELEGATION.md                          Hunter / Independent Verifier / Coverage Critic roles (anti-bias)
+  templates/                             report, finding, coverage, threat model, findings + coverage schema
   tooling/    audit.py · audit.cmd · tools.json (94 tools) · semgrep/custom-rules.yml (19 rules)
               check-pack.py · test_audit.py · run-scanners.sh
   evals/      seeded fixtures, safe traps, prompt-injection canary, score.py
