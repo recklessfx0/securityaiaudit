@@ -4707,6 +4707,8 @@ PROBE_UA = "security-audit-pack/%s (read-only header probe; authorised by the ow
 
 def validate_probe_url(url: str):
     """(parsed, error). http/https only, a host, no credentials, no fragment."""
+    if any(ch in (url or "") for ch in ("\r", "\n", "\x00")):
+        return None, "URL must not contain control characters"
     try:
         u = urllib.parse.urlsplit(url or "")
     except ValueError as exc:
@@ -4717,6 +4719,8 @@ def validate_probe_url(url: str):
         return None, "the URL has no host"
     if u.username or u.password:
         return None, "do not put credentials in the URL"
+    if u.fragment:
+        return None, "do not include a URL fragment (#...)"
     try:
         u.port
     except ValueError:
@@ -5016,10 +5020,11 @@ def cmd_probe(args) -> int:
     planned.append("GET %s with Origin: %s (headers only; body capped at 64 KiB)" % (args.authorized_url, PROBE_ORIGIN))
     if check_redirect:
         planned.append("GET http://%s/ (does plain HTTP redirect to HTTPS?)" % u.hostname)
-    print("Read-only probe of an authorised target. It will make exactly these %d request(s):" % len(planned))
+    banner_out = sys.stderr if args.json else sys.stdout
+    print("Read-only probe of an authorised target. It will make exactly these %d request(s):" % len(planned), file=banner_out)
     for p_ in planned:
-        print("  - " + p_)
-    print("No crawling, fuzzing, payloads, logins or redirects. Only probe systems the owner authorised in writing.")
+        print("  - " + p_, file=banner_out)
+    print("No crawling, fuzzing, payloads, logins or redirects. Only probe systems the owner authorised in writing.", file=banner_out)
     if not args.yes:
         # both ends must be a terminal (on Windows, NUL reports isatty() == True)
         if sys.stdin.isatty() and sys.stdout.isatty():

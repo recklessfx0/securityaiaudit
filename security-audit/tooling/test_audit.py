@@ -271,7 +271,8 @@ class UserController {
         self.assertIn("--yes", p.stderr)
         self.assertEqual(hits, [])  # nothing was sent
         self.assertFalse((self.proj / "security-audit-report" / "raw" / "_probe_consent.json").exists())
-        for bad in ("ftp://127.0.0.1/", "http://user:pw@127.0.0.1/", "http:///nohost", "file:///etc/passwd"):
+        for bad in ("ftp://127.0.0.1/", "http://user:pw@127.0.0.1/", "http:///nohost", "file:///etc/passwd",
+                    "https://127.0.0.1/#frag", "http://127.0.0.1/\r\nX-Test: 1"):
             self.run_cli("probe", ".", "--authorized-url", bad, "--yes", expect=2)
         self.assertEqual(hits, [])
         # an unreachable target yields "untested", never a pass/fail about headers or TLS
@@ -293,8 +294,10 @@ class UserController {
                     ("Access-Control-Allow-Credentials", "true"),
                     ("Server", "nginx/1.18.0"), ("X-Content-Type-Options", "nosniff")]
         url, hits = self.start_http(headers)
-        self.run_cli("probe", ".", "--authorized-url", url, "--yes", "--authorized-by", "owner (chat)",
-                     "--window", "today")
+        p = self.run_cli("probe", ".", "--authorized-url", url, "--yes", "--authorized-by", "owner (chat)",
+                         "--window", "today", "--json")
+        rec_stdout = json.loads(p.stdout)
+        self.assertEqual(rec_stdout["requests"], 1)
         self.assertEqual(len(hits), 1)  # exactly one GET for an http:// URL
         self.assertIn("read-only", hits[0].get("User-Agent", ""))
         report = self.proj / "security-audit-report"
