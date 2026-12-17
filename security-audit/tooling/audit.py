@@ -1813,6 +1813,7 @@ CACHE_KEEP_PER_TOOL = 5
 
 def target_fingerprint(target: Path) -> str:
     """SHA-256 over every file a scanner could read (paths + contents) plus git HEAD; excludes reports and the pack."""
+    import stat
     h = hashlib.sha256()
     skip = skip_dirs_for(target)
     excluded = {e.strip("/").lower() for e in self_exclusions(target)}
@@ -1827,9 +1828,18 @@ def target_fingerprint(target: Path) -> str:
     for rel, full in sorted(files):
         h.update(rel.encode("utf-8", "surrogateescape") + b"\0")
         try:
-            with open(full, "rb") as fh:
-                for chunk in iter(lambda: fh.read(1 << 20), b""):
-                    h.update(chunk)
+            if os.path.islink(full):
+                h.update(b"link:" + os.readlink(full).encode("utf-8", "surrogateescape"))
+            else:
+                st = os.stat(full)
+                if not stat.S_ISREG(st.st_mode):
+                    h.update(b"<non-regular>")
+                elif st.st_size > 20_000_000:
+                    h.update(("large:%d:%d" % (st.st_size, st.st_mtime_ns)).encode("utf-8"))
+                else:
+                    with open(full, "rb") as fh:
+                        for chunk in iter(lambda: fh.read(1 << 20), b""):
+                            h.update(chunk)
         except OSError:
             h.update(b"<unreadable>")
         h.update(b"\0")
@@ -2680,6 +2690,7 @@ def cmd_scan(args) -> int:
               if r.get("class") in ("timeout", "missing-config", "nonzero-exit", "error")]
     scan = {"generated": iso_now(), "target": str(target), "offline": offline,
             "tools": rows, "failed": failed, "cache": {"enabled": cache is not None,
+                                                       "max_age_h": args.cache_max_age,
                                                        "hits": sum(1 for r in rows if r.get("cache") == "hit")},
             "native": native, "files": native["files_scanned"],
             "filtered_self_findings": filtered_self, "consent": consent}
@@ -3335,8 +3346,9 @@ def render_report_md(data: dict, out: Path) -> str:
                 "%s (%s)" % (f.get("tool"), f.get("class")) for f in scan_rec["failed"]))
         hits = [t.get("tool") for t in scan_rec.get("tools", []) if t.get("cache") == "hit"]
         if hits:
-            lines.append("- **Cached scanner results** (same tool version, files and command, < %sh old): %s" % (
-                "24", ", ".join(hits)))
+            max_age = (scan_rec.get("cache") or {}).get("max_age_h", 24)
+            lines.append("- **Cached scanner results** (same tool version, files and command, < %gh old): %s" % (
+                float(max_age), ", ".join(hits)))
     else:
         lines.append("- **Tool consent**: no scan consent record yet; run `audit.py scan --plan` and ask the owner.")
     lines.append("")
