@@ -167,7 +167,8 @@ def main(argv):
     for rel in ("security-audit/learning/README.md", "security-audit/learning/module-template.md",
                 "security-audit/learning/review-template.json", "integrations/README.md",
                 "integrations/cursor/security-audit.mdc", "integrations/gemini/GEMINI.md",
-                "integrations/copilot/copilot-instructions.md", "integrations/codex/README.md"):
+                "integrations/copilot/copilot-instructions.md", "integrations/codex/README.md",
+                "integrations/mcp/README.md", "integrations/mcp/audit_mcp.py"):
         if not exists(rel):
             errors.append(f"missing {rel}")
     for rel in ("integrations/README.md", "integrations/cursor/security-audit.mdc",

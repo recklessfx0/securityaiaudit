@@ -10,6 +10,7 @@ different coding agents without duplicating (and drifting) the audit logic.
 | **Cursor** | Copy `integrations/cursor/security-audit.mdc` to `<project>/.cursor/rules/security-audit.mdc` | Cursor project rules are Markdown/MDC. |
 | **Gemini CLI** | Copy `integrations/gemini/GEMINI.md` to `<project>/GEMINI.md` (or append) | Gemini CLI reads project context from `GEMINI.md`. |
 | **GitHub Copilot** | Copy `integrations/copilot/copilot-instructions.md` to `<project>/.github/copilot-instructions.md` | Repository custom instructions. |
+| **Any MCP client** | `integrations/mcp/audit_mcp.py` (stdlib-only MCP server) | Typed tools for `audit.py`; consent for `scan_run`/`deps_online` is asked of the human via MCP elicitation. Config snippets in `integrations/mcp/README.md`. |
 | **OpenCode / Kilo / generic** | Use root `AGENTS.md` or `integrations/generic/README.md` | Any agent that can read `AGENTS.md` and `security-audit/SKILL.md` can use the pack. |
 
 ## Common rules for every adapter

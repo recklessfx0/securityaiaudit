@@ -15,7 +15,8 @@ next. Use it instead of inventing file formats.
 
 **This is the canonical, harness-neutral skill.** Claude Code loads the adapter at
 `.claude/skills/security-audit/SKILL.md`; Codex/Cursor/Gemini/Copilot/OpenCode/other agents load
-`AGENTS.md` or the adapter in `integrations/`. All of them point back to this file, so the workflow stays
+`AGENTS.md` or the adapter in `integrations/`; MCP clients can call `audit.py` as typed tools through
+`integrations/mcp/audit_mcp.py` (same commands, same consent rules). All of them point back to this file, so the workflow stays
 identical across harnesses.
 
 ```bash

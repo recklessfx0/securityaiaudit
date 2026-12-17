@@ -837,5 +837,176 @@ class UserController {
         self.assertEqual(data.get("rejected") or [], [])
 
 
+MCP_SERVER = HERE.parent.parent / "integrations" / "mcp" / "audit_mcp.py"
+
+
+@unittest.skipUnless(MCP_SERVER.is_file(), "integrations/mcp not installed")
+class McpServerTest(unittest.TestCase):
+    """The stdlib MCP server: JSON-RPC framing, schema validation, root confinement and consent gates."""
+
+    setUp = AuditCliTest.setUp
+    tearDown_cli = AuditCliTest.tearDown
+
+    def tearDown(self):
+        for proc in getattr(self, "procs", []):
+            try:
+                proc.stdin.close()
+                proc.wait(timeout=20)
+            except Exception:
+                proc.kill()
+            for stream in (proc.stdout, proc.stderr):
+                try:
+                    stream.close()
+                except Exception:
+                    pass
+        self.tearDown_cli()
+
+    def start(self, *extra, elicitation=False, init=True):
+        env = dict(os.environ)
+        env["PYTHONIOENCODING"] = "utf-8"
+        proc = subprocess.Popen([sys.executable, str(MCP_SERVER), "--root", str(self.proj), "--audit", str(AUDIT)]
+                                + list(extra), stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                stderr=subprocess.PIPE, text=True, encoding="utf-8", env=env)
+        self.procs = getattr(self, "procs", []) + [proc]
+        self.proc, self.ids = proc, 0
+        if init:
+            caps = {"elicitation": {}} if elicitation else {}
+            r = self.rpc("initialize", {"protocolVersion": "2025-06-18", "capabilities": caps,
+                                        "clientInfo": {"name": "test", "version": "0"}})
+            self.assertEqual(r["result"]["protocolVersion"], "2025-06-18")
+            self.send({"jsonrpc": "2.0", "method": "notifications/initialized"})
+        return proc
+
+    def send(self, msg):
+        self.proc.stdin.write((msg if isinstance(msg, str) else json.dumps(msg)) + "\n")
+        self.proc.stdin.flush()
+
+    def recv(self):
+        line = self.proc.stdout.readline()
+        self.assertTrue(line, "server closed stdout; stderr:\n" + (self.proc.stderr.read() if self.proc.poll() is not None else ""))
+        return json.loads(line)
+
+    def rpc(self, method, params=None):
+        self.ids += 1
+        self.send({"jsonrpc": "2.0", "id": self.ids, "method": method, "params": params or {}})
+        r = self.recv()
+        self.assertEqual(r.get("id"), self.ids, r)
+        return r
+
+    def call(self, name, **arguments):
+        return self.rpc("tools/call", {"name": name, "arguments": arguments})
+
+    def test_handshake_framing_and_errors(self):
+        self.start()
+        tools = {t["name"]: t for t in self.rpc("tools/list")["result"]["tools"]}
+        for name in ("modules", "init", "scan_native", "scan_plan", "deps", "db", "new_finding", "validate",
+                     "finish", "status", "scan_run", "deps_online"):
+            self.assertIn(name, tools)
+            self.assertEqual(tools[name]["inputSchema"]["type"], "object")
+        self.assertTrue(tools["status"]["annotations"]["readOnlyHint"])
+        self.assertEqual(self.rpc("ping")["result"], {})
+        self.assertEqual(self.rpc("no/such")["error"]["code"], -32601)
+        self.send("{not json")
+        self.assertEqual(self.recv()["error"]["code"], -32700)
+        self.send({"jsonrpc": "2.0", "method": "notifications/whatever"})  # notifications get no reply
+        self.assertEqual(self.rpc("ping")["result"], {})
+        # unknown protocol version -> server answers with its own latest
+        self.start(init=False)
+        r = self.rpc("initialize", {"protocolVersion": "1999-01-01", "capabilities": {}})
+        self.assertEqual(r["result"]["protocolVersion"], "2025-06-18")
+        self.start("--no-external")
+        names = {t["name"] for t in self.rpc("tools/list")["result"]["tools"]}
+        self.assertNotIn("scan_run", names)
+        self.assertNotIn("deps_online", names)
+
+    def test_tools_run_audit_py_with_schema_and_root_checks(self):
+        self.start()
+        r = self.call("init", target=".", mode="standard")
+        self.assertFalse(r["result"]["isError"], r)
+        self.assertTrue((self.proj / "security-audit-report" / "findings.json").is_file())
+        r = self.call("modules", target=".")
+        paths = {m["path"] for m in r["result"]["structuredContent"]["modules"]}
+        self.assertIn("frameworks/laravel.md", paths)
+        r = self.call("new_finding", target=".", title="SQL injection in user lookup", priority="P1",
+                      status="Probable", cwe=["CWE-89"], owasp=["A05"],
+                      file="app/Http/Controllers/UserController.php", line=5,
+                      trace=["UserController.php:4 - $_GET[id] enters", "UserController.php:5 - into the query"],
+                      refutation="no cast, no binding, no middleware", impact="read any row", fix="bind it")
+        self.assertFalse(r["result"]["isError"], r)
+        self.assertIn("F-001", r["result"]["content"][0]["text"])
+        v = self.call("validate", target=".")["result"]
+        self.assertFalse(v["isError"], v)
+        self.assertEqual(v["structuredContent"]["findings"], 1)
+        st = self.call("status", target=".")["result"]["structuredContent"]
+        self.assertTrue(st["initialised"])
+        # schema validation happens before audit.py runs
+        self.assertEqual(self.call("new_finding", target=".", title="x")["error"]["code"], -32602)
+        self.assertEqual(self.call("init", target=".", mode="yolo")["error"]["code"], -32602)
+        self.assertEqual(self.call("status", target=".", evil=True)["error"]["code"], -32602)
+        self.assertEqual(self.call("nope", target=".")["error"]["code"], -32602)
+        self.assertEqual(self.call("scan_run", target=".", tools=["semgrep,trivy"])["error"]["code"], -32602)
+        self.assertEqual(self.call("scan_run", target=".", tools=["--all"])["error"]["code"], -32602)
+        # values starting with '-' must not be misinterpreted as CLI flags
+        r = self.call("new_finding", target=".", title="- Leading dash title", priority="P2",
+                      status="Probable", cwe=["CWE-89"], owasp=["A05"],
+                      file="app/Http/Controllers/UserController.php", line=5,
+                      trace=["UserController.php:5 - sink"],
+                      refutation="- no binding", impact="- read rows", fix="--bind parameters")
+        self.assertFalse(r["result"]["isError"], r)
+        # targets are confined to --root
+        err = self.call("status", target=str(self.root))["error"]
+        self.assertIn("outside the allowed roots", err["message"])
+        self.assertIn("outside", self.call("init", target="../")["error"]["message"])
+
+    def test_external_tools_need_human_approval_via_elicitation(self):
+        self.start()
+        self.call("init", target=".")
+        consent = self.proj / "security-audit-report" / "raw" / "_consent.json"
+        # client without elicitation: refused, nothing runs
+        r = self.call("scan_run", target=".", tools=["semgrep"])["result"]
+        self.assertTrue(r["isError"])
+        self.assertIn("Refused", r["content"][0]["text"])
+        self.assertIn("audit.py scan", r["content"][0]["text"])
+        self.assertFalse(consent.exists())
+        r = self.call("deps_online", target=".")["result"]
+        self.assertTrue(r["isError"])
+        # client with elicitation: the human declines -> nothing runs
+        self.start(elicitation=True)
+        for tool, args in (("scan_run", {"tools": ["semgrep"]}), ("deps_online", {})):
+            self.ids += 1
+            self.send({"jsonrpc": "2.0", "id": self.ids, "method": "tools/call",
+                       "params": {"name": tool, "arguments": dict(target=".", **args)}})
+            ask = self.recv()
+            self.assertEqual(ask["method"], "elicitation/create")
+            self.assertIn("approve", ask["params"]["requestedSchema"]["properties"])
+            if tool == "deps_online":
+                self.assertIn("api.osv.dev", ask["params"]["message"])
+            self.send({"jsonrpc": "2.0", "id": ask["id"], "result": {"action": "decline"}})
+            r = self.recv()
+            self.assertEqual(r["id"], self.ids)
+            self.assertTrue(r["result"]["isError"])
+            self.assertIn("declined", r["result"]["content"][0]["text"])
+        self.assertFalse(consent.exists())
+        # accept with approve=false is still a no
+        self.ids += 1
+        self.send({"jsonrpc": "2.0", "id": self.ids, "method": "tools/call",
+                   "params": {"name": "scan_run", "arguments": {"target": ".", "tools": ["semgrep"]}}})
+        ask = self.recv()
+        self.send({"jsonrpc": "2.0", "id": ask["id"], "result": {"action": "accept", "content": {"approve": False}}})
+        self.assertTrue(self.recv()["result"]["isError"])
+        self.assertFalse(consent.exists())
+        # the human approves scan_run -> it runs (offline; unknown/uninstalled tools fall back to native sweeps)
+        self.ids += 1
+        self.send({"jsonrpc": "2.0", "id": self.ids, "method": "tools/call",
+                   "params": {"name": "scan_run", "arguments": {"target": ".", "tools": ["semgrep"]}}})
+        ask = self.recv()
+        self.send({"jsonrpc": "2.0", "method": "notifications/progress", "params": {}})  # interleaved message
+        self.send({"jsonrpc": "2.0", "id": ask["id"], "result": {"action": "accept", "content": {"approve": True}}})
+        r = self.recv()
+        self.assertEqual(r["id"], self.ids)
+        self.assertFalse(r["result"]["isError"], r)
+        self.assertTrue(consent.exists())
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
