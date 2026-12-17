@@ -159,7 +159,8 @@ If you find a live-looking secret: report location + type + redacted preview (fi
 - `coverage.md` has no unexplained `not reviewed` row; unverified ASVS chapters are `not verified`,
   never `pass`. The report ends with the reviewed-coverage statement and residual risk.
 - Scanners that ran are listed in `coverage.md`/`raw/_tools.tsv`; skipped/declined tools are named as such;
-  `raw/_consent.json` records the owner's tool decision.
+  timed-out or failed tools (`timeout`, `missing-config`, `nonzero-exit`) are coverage gaps, never clean
+  passes; `raw/_consent.json` records the owner's tool decision.
 - If databases were detected, `16-databases.md` + each engine module were reviewed, `audit.py db` was run,
   and every candidate was refuted or recorded with evidence.
 - `audit.py finish` has saved `REPORT.md`, `findings/F-###.md`, `summary.json` and `learning.md`.

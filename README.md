@@ -247,6 +247,7 @@ AUDIT="python3 security-audit/tooling/audit.py"      # Windows: security-audit\t
 $AUDIT modules .                     # which checklists apply, and why
 $AUDIT init . --mode standard        # findings.json, inventory, coverage, threat model, raw/
 $AUDIT scan . --native-only          # built-in sweeps, no external tools
+# after the owner approves: --run --tools semgrep,gitleaks [--tool-timeout semgrep=900] [--no-cache]
 $AUDIT deps .                        # dependency inventory (offline)
 $AUDIT db .                          # database candidates (if databases are detected)
 
