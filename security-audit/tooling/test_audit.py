@@ -7,6 +7,7 @@ They build a tiny Laravel-shaped project in a temporary directory, then exercise
 modules -> init -> new-finding -> validate -> render -> status -> scan -> diff. No network, no external tools.
 """
 import json
+import re
 import os
 import shutil
 import stat
@@ -218,6 +219,87 @@ class UserController {
         self.run_cli("scan", ".", "--native-only", "--offline", "--update-coverage")
         coverage = (self.proj / "security-audit-report" / "coverage.md").read_text(encoding="utf-8")
         self.assertIn("native-grep", coverage)
+
+    def cov_path(self):
+        return self.proj / "security-audit-report" / "coverage.json"
+
+    def load_cov(self):
+        data = json.loads(self.cov_path().read_text(encoding="utf-8"))
+        return data, {c["path"]: c for c in data["components"]}
+
+    def test_coverage_json_is_source_of_truth_and_renders_markdown(self):
+        self.init()
+        data, rows = self.load_cov()
+        self.assertEqual(data["schema"], "security-audit-coverage/1")
+        self.assertIn("routes/web.php", rows)
+        self.assertTrue(all(c["status"] == "not-reviewed" and c["reason"] == "" for c in data["components"]))
+        self.run_cli("coverage", ".", "--set", "./routes/web.php", "--status", "full", "--reviewer", "verifier", "--pass", "B")
+        # not-reviewed / out-of-scope without a reason is refused
+        p = self.run_cli("coverage", ".", "--set", "composer.json", "--status", "out-of-scope", expect=2)
+        self.assertIn("needs --reason", p.stderr)
+        self.run_cli("coverage", ".", "--set", "docs/legacy", "--status", "out of scope", "--reason", "dead code")
+        _, rows = self.load_cov()
+        self.assertEqual((rows["routes/web.php"]["status"], rows["routes/web.php"]["reviewer"], rows["routes/web.php"]["pass"]), ("full", "verifier", "B"))
+        self.assertEqual(rows["docs/legacy"]["status"], "out-of-scope")  # spaces normalised, new row added
+        md = (self.proj / "security-audit-report" / "coverage.md").read_text(encoding="utf-8")
+        self.assertRegex(md, r"\| `routes/web\.php` \|[^\n]*\| full \| - \| verifier \| B \|")
+        self.assertIn("| `docs/legacy` |", md)
+        # init again keeps the auditor's statuses
+        self.init()
+        _, rows = self.load_cov()
+        self.assertEqual(rows["routes/web.php"]["status"], "full")
+        status = json.loads(self.run_cli("status", ".", "--json").stdout)
+        self.assertEqual(status["coverage"]["full"], 1)
+        self.assertEqual(status["coverage"]["source"], "coverage.json")
+
+    def test_validate_strict_blocks_unexplained_or_missing_coverage(self):
+        self.init()
+        self.add_finding()
+        self.run_cli("render", ".")
+        p = self.run_cli("validate", ".", "--json")
+        warnings = json.loads(p.stdout)["warnings"]
+        self.assertTrue(any("without a reason" in w for w in warnings), warnings)
+        p = self.run_cli("validate", ".", "--strict", expect=1)
+        self.assertIn("VERDICT: FAIL", p.stdout)
+        data, _ = self.load_cov()
+        data["components"][0]["status"] = "looked at it"
+        self.cov_path().write_text(json.dumps(data), encoding="utf-8")
+        p = self.run_cli("validate", ".", "--json", expect=1)
+        self.assertTrue(any("no valid status" in e for e in json.loads(p.stdout)["errors"]))
+
+    def test_coverage_md_hand_edits_are_imported_not_lost(self):
+        self.init()
+        report = self.proj / "security-audit-report"
+        md = report / "coverage.md"
+        text = md.read_text(encoding="utf-8")
+        text = re.sub(r"(\| `routes/web\.php` \|[^|]*\|[^|]*\|) not reviewed \| - \|", r"\1 skimmed | probed controllers |", text)
+        self.assertIn("skimmed | probed controllers", text)
+        md.write_text(text, encoding="utf-8")
+        later = self.cov_path().stat().st_mtime + 10
+        os.utime(md, (later, later))
+        self.run_cli("render", ".")
+        _, rows = self.load_cov()
+        self.assertEqual((rows["routes/web.php"]["status"], rows["routes/web.php"]["reason"]), ("skimmed", "probed controllers"))
+        self.assertIn("skimmed | probed controllers", md.read_text(encoding="utf-8"))
+
+    def test_legacy_coverage_md_is_migrated(self):
+        self.init()
+        report = self.proj / "security-audit-report"
+        self.cov_path().unlink()
+        legacy = ("# Coverage ledger\n\n| Path / component | Entry points | Risk rank | Status | Reason / notes |\n"
+                  "|---|---|---|---|---|\n| `app/` | - | critical | full | read every controller |\n"
+                  "| `routes/` | 1 | high | not reviewed | out of time |\n\n## Tool coverage\n")
+        (report / "coverage.md").write_text(legacy, encoding="utf-8")
+        status = json.loads(self.run_cli("status", ".", "--json").stdout)
+        self.assertEqual(status["coverage"]["source"], "coverage.md")
+        self.assertTrue(any("migrate" in s for s in status["next"]))
+        self.run_cli("coverage", ".")
+        _, rows = self.load_cov()
+        self.assertEqual(rows["app/"]["status"], "full")
+        self.assertEqual((rows["routes/"]["status"], rows["routes/"]["reason"]), ("not-reviewed", "out of time"))
+        md = (report / "coverage.md").read_text(encoding="utf-8")
+        self.assertIn("<!-- components:start -->", md)
+        self.assertIn("## Tool coverage", md)
 
     def test_status_json_has_next_steps(self):
         self.run_cli("status", ".", "--json", expect=0)  # not initialised is still a valid answer

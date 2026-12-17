@@ -249,6 +249,7 @@ $AUDIT init . --mode standard        # findings.json, inventory, coverage, threa
 $AUDIT scan . --native-only          # built-in sweeps, no external tools
 $AUDIT deps .                        # dependency inventory (offline)
 $AUDIT db .                          # database candidates (if databases are detected)
+$AUDIT coverage . --set app/ --status full   # coverage ledger: coverage.json -> coverage.md
 
 # Read raw/*.txt: these are hypotheses. Trace and refute each one, then record survivors:
 $AUDIT new-finding . --title "SQL injection in account lookup" --priority P1 --status Probable \
@@ -467,7 +468,8 @@ security-audit-report/            # git-ignored by the installer; may contain se
 ├── findings/F-001.md             # per-finding evidence, trace, refutation, CVSS v4, fix
 ├── findings.sarif                # SARIF 2.1.0 for GitHub code scanning and IDE viewers
 ├── summary.json                  # machine-readable counts, tools, coverage, dependencies
-├── coverage.md                   # reviewed / skimmed / not reviewed ledger + ASVS matrix
+├── coverage.json                 # coverage ledger, source of truth (schema: templates/coverage.schema.json)
+├── coverage.md                   # rendered ledger: reviewed / skimmed / not reviewed + ASVS matrix
 ├── inventory.md / .json          # stack, entry points, routes, risky files
 ├── threat-model.md               # STRIDE model (standard / deep)
 ├── deps-inventory.json           # dependencies parsed from lockfiles
@@ -645,7 +647,8 @@ security-audit/
   frameworks/  laravel wordpress-woocommerce custom-php-mvc django-flask-fastapi nextjs-express-node spring-boot discord-bots question2answer-cms
   databases/   postgresql mysql-mariadb sqlite sqlserver oracle mongodb redis-valkey elasticsearch-opensearch cassandra-scylla dynamodb clickhouse neo4j
   learning/                              proposal and review templates
-  templates/                             report, finding, coverage, threat model, findings schema
+  DELEGATION.md                          Hunter / Independent Verifier / Coverage Critic roles (anti-bias)
+  templates/                             report, finding, coverage, threat model, findings + coverage schema
   tooling/    audit.py · audit.cmd · tools.json (94 tools) · semgrep/custom-rules.yml (19 rules)
               check-pack.py · test_audit.py · run-scanners.sh
   evals/      seeded fixtures, safe traps, prompt-injection canary, score.py
