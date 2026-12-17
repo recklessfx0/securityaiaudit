@@ -192,6 +192,7 @@ a previous install.
 | **Gemini CLI** | Copy `integrations/gemini/GEMINI.md` → `<project>/GEMINI.md` |
 | **GitHub Copilot** | Copy `integrations/copilot/copilot-instructions.md` → `<project>/.github/copilot-instructions.md` |
 | **OpenCode / Kilo / any agent** | Point it at `AGENTS.md` and `security-audit/SKILL.md` |
+| **Any MCP client** (Claude Desktop/Code, Cursor, VS Code Copilot, Windsurf, OpenCode) | Add the stdlib-only MCP server `integrations/mcp/audit_mcp.py`; external scanners and online CVE lookups ask the owner through the client first ([setup](integrations/mcp/README.md)) |
 
 Details: [`integrations/README.md`](integrations/README.md).
 
