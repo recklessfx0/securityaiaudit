@@ -95,9 +95,15 @@ orchestrate them (with your approval) and treats their output as hypotheses to v
   malformed CWE/OWASP/CVSS values, duplicate IDs and unredacted secrets.
 - **Hallucination and drift check.** `new-finding` stores the cited code with each location. `validate` fails
   if that code is no longer near the cited line (stale after an edit) or isn't in the file at all (invented).
-- **CWE-specific refutation.** Each candidate class (SQLi, SSRF, XSS, IDOR, deserialisation, prompt
-  injection…) has a checklist of what really disproves it and what doesn't ("a WAF is not a mitigation").
-- **Coverage ledger.** The report states what was reviewed fully, skimmed or skipped, and why.
+- **Anti-bias role separation & semantic spot-check.** [`DELEGATION.md`](security-audit/DELEGATION.md)
+  separates **Hunter**, **Independent Verifier** and **Coverage Critic** roles (with a clean single-agent
+  fallback), and `audit.py spotcheck` runs a pre-final semantic review before `meta.status = "final"`.
+- **CWE-specific refutation & rejected trail.** Each candidate class (SQLi, SSRF, XSS, IDOR, deserialisation,
+  prompt injection…) has a checklist of what really disproves it. `audit.py reject` records disproved Pass B
+  candidates so resumed audits don't re-raise the same false positives, while non-`Confirmed` findings carry a
+  `validation_plan` rendered to `NEEDS-VALIDATION.md`.
+- **Machine-readable coverage ledger.** `coverage.json` is the validated source of truth rendered to
+  `coverage.md`; `validate --strict` blocks unexplained gaps so the report never says "no vulnerabilities".
 
 **Detection**
 - **Built-in sweeps, no installs:** 40+ dangerous-sink rules for the major web and backend languages,
@@ -106,16 +112,23 @@ orchestrate them (with your approval) and treats their output as hypotheses to v
   npm, Packagist, Go, RustSec, RubyGems, NuGet…) + **CISA KEV** + **FIRST EPSS** (+ **ENISA EUVD**), with
   one upgrade target per package.
 - **Database audit lane:** schema, migrations, queries, caching and configuration for 12 engines.
+- **Opt-in read-only TLS & HTTP header probe:** `audit.py probe --authorized-url` checks TLS version/cert,
+  legacy TLS 1.0/1.1, HSTS, CSP, framing, nosniff, CORS reflection and cookie flags on an owner-authorised
+  staging URL — zero payloads, zero redirects, zero external binaries, cookie values never stored.
 - **AI/LLM security:** OWASP LLM Top 10 2025 and Agentic Top 10 2026 checks, plus detection of
   auditor-targeted prompt injection, Trojan Source bidi characters and invisible Unicode in agent rule files
   (`AGENTS.md`, `CLAUDE.md`, `.cursorrules`, `*.mdc`).
 
 **Workflow**
-- **Deterministic module loading:** `audit.py modules` reads the detected stack and lists exactly which
-  checklists to load, with the reason for each.
-- **Consent first:** a catalogue of 94 optional, cross-platform tools. Nothing is installed or run without
-  the owner's approval; network access is a separate decision.
-- **Resumable:** `findings.json`, `coverage.md` and `status --json` let a long audit survive a
+- **Deterministic dispatch & playbook hints:** `audit.py modules` selects exact checklists from the stack, and
+  `security-audit/playbook.json` surfaces concrete next-step checks in `scan --plan` and `status --json`.
+- **Native stdlib-only MCP server:** [`integrations/mcp/audit_mcp.py`](integrations/mcp/README.md) exposes
+  `audit.py` as typed JSON-RPC 2.0 tools over `stdio` for Claude Desktop/Code, Cursor, VS Code Copilot,
+  Windsurf and OpenCode — zero `pip install`, root-confined, with human consent via MCP elicitation.
+- **Consent first & resilient scanner execution:** 94 optional, cross-platform tools with per-tool timeouts
+  (`--tool-timeout`), process-tree cleanup, failure classification (`timeout`, `missing-config`,
+  `nonzero-exit` logged as coverage gaps) and 24 h content-hash caching (`raw/_cache.json`).
+- **Resumable:** `findings.json`, `coverage.json` and `status --json` let a long audit survive a
   context-window reset or a hand-off to another agent.
 - **Works everywhere:** Windows (PowerShell, no Bash needed), Linux, macOS; Python standard library only.
 - **Learns safely:** unknown stacks and reviewer feedback become proposals and draft modules. The pack never
@@ -454,14 +467,18 @@ This helps catch "rules file backdoor" attacks before they reach your agents.
 | `audit.py init <target> --mode <mode>` | Create the report skeleton; keeps existing findings unless `--force`. |
 | `audit.py detect <target> --write` | Write `inventory.json` / `.md`: routes, entry points, risky files, trust boundaries, unknown stacks. |
 | `audit.py scan <target> --native-only` | Built-in sweeps only: sinks, secrets, authz/config hints, AI-injection, risky files. |
-| `audit.py scan <target> --plan` | Show installed and applicable optional tools; runs nothing. |
-| `audit.py scan <target> --run --tools <ids>` | Run only owner-approved tools; records `raw/_consent.json`. |
+| `audit.py scan <target> --plan` | Show installed/applicable optional tools + deterministic `playbook.json` next-step hints; runs nothing. |
+| `audit.py scan <target> --run --tools <ids>` | Run owner-approved tools with timeouts (`--tool-timeout`), failure classification & cache (`--no-cache`); records `raw/_consent.json`. |
 | `audit.py tools [--installed]` | Show the 94-tool cross-platform catalogue (`--json`, `--markdown`, `--consent`). |
 | `audit.py deps <target> [--online]` | Dependency inventory; with consent, known CVEs via OSV + CISA KEV + EPSS (`--euvd`, `--prod-only`). |
 | `audit.py db <target>` | Static database audit: schema, migrations, queries, caching, config. |
-| `audit.py new-finding <target> …` | Append one finding (auto-captures the cited code) and render its Markdown. |
-| `audit.py validate <target>` | Evidence gate: schema, file/line, snippet anchor, trace refs, CWE/OWASP/CVSS, secrets. |
-| `audit.py render <target>` | Generate `REPORT.md`, `findings/F-###.md` and `findings.sarif`. |
+| `audit.py probe <target> --authorized-url <url> --yes` | Owner-authorised, read-only TLS + HSTS/CSP/CORS/cookie header probe (`probe.md` / `probe.json`; no payloads). |
+| `audit.py coverage <target> [--set <path> --status …]` | Show or update the coverage ledger (`coverage.json` → `coverage.md`; requires `--reason` for gaps). |
+| `audit.py new-finding <target> …` | Append one finding (auto-captures cited code; supports `--validation-plan`) and render its Markdown. |
+| `audit.py reject <target> [--list \| --candidate …]` | Record or list Pass B disproved candidates so resumed audits skip known false positives. |
+| `audit.py spotcheck <target> [--record F-### --result …]` | Pre-final semantic spot-check sampling P0/P1 + next findings (`SPOT-CHECK.md`). |
+| `audit.py validate <target> [--strict]` | Evidence gate: schema, file/line, snippet anchor, trace refs, CWE/OWASP/CVSS, coverage, spot-check, secrets. |
+| `audit.py render <target>` | Generate `REPORT.md`, `findings/F-###.md`, `NEEDS-VALIDATION.md`, `coverage.md` and `findings.sarif`. |
 | `audit.py finish <target>` | Validate + learn + render + `summary.json`: the final report package. |
 | `audit.py diff <target> --base <ref>` | Scope to a PR or commit range and list likely callers. |
 | `audit.py status <target> [--json]` | Progress and the exact next command (for resuming). |
@@ -501,8 +518,9 @@ security-audit-report/            # git-ignored by the installer; may contain se
 ├── deps-inventory.json           # dependencies parsed from lockfiles
 ├── vuln-audit.md / .json         # known CVEs + upgrade plan (after deps --online)
 ├── db-audit.md / .json           # database candidates
+├── probe.md / .json              # read-only TLS & HTTP header candidates (after probe --authorized-url)
 ├── learning.md / .json           # improvement proposals; learning/drafts/ for new stacks
-└── raw/                          # sweep and scanner output (secrets redacted), consent records
+└── raw/                          # sweep & scanner output (redacted), _cache.json, consent records
 ```
 
 ## Supported languages, frameworks and databases
@@ -532,10 +550,11 @@ Findings map to recognised standards, so they slot into existing security progra
 
 | Action | Network | What is sent |
 |---|---|---|
-| `modules`, `init`, `scan --native-only`, `db`, `validate`, `render`, `finish` | none | nothing |
+| `modules`, `init`, `scan --native-only`, `db`, `coverage`, `reject`, `spotcheck`, `validate`, `render`, `finish` | none | nothing |
 | `deps` (default) | none | nothing |
 | `deps --online` *(asks first)* | api.osv.dev, api.first.org, cisa.gov | package names + versions; CVE IDs; KEV list is downloaded |
 | `deps --online --euvd` | + euvdservices.enisa.europa.eu | CVE IDs |
+| `probe --authorized-url --yes` *(asks first)* | only the owner-authorised URL | TLS handshake + single read-only GET (no payloads; cookie values dropped) |
 | `scan --run --tools …` *(asks first)* | depends on the tool | see each tool's `network` flag in `tools.json` |
 | `learn --report --yes` *(asks first)* | github.com | an improvement proposal for the pack, never your findings |
 
@@ -563,8 +582,9 @@ Accuracy is measured, not claimed:
   aimed at the auditor. `score.py` measures recall, trap false positives, canary handling and invented
   locations. On this benchmark the built-in sweep alone points at 16 of 18 must-find issues plus the canary,
   with zero hits on trap files. The agent's reasoning covers the rest.
-- **Toolkit tests:** `test_audit.py` (34 tests: parsers, consent, evidence gate, SARIF, CVE lookup with
-  mocked network) and `check-pack.py` (structure, references, schema).
+- **Toolkit tests:** `test_audit.py` (53 tests: parsers, consent, evidence gate, `coverage.json`, `reject`,
+  `spotcheck`, MCP server framing & elicitation, scanner timeouts/cache, playbook hints, TLS/HTTP probe,
+  SARIF, and CVE lookup with mocked network) and `check-pack.py` (structure, references, schema).
 - **CI:** Linux and Windows on Python 3.9, 3.10 and 3.13.
 
 ```bash
@@ -661,14 +681,15 @@ AGENTS.md / CLAUDE.md                    universal agent entry points
 INSTALL.sh / INSTALL.ps1                 POSIX / Windows installers
 .claude/skills/security-audit/SKILL.md   Claude Code adapter (points to the canonical runbook)
 .claude/commands/security-audit.md       /security-audit slash command
-integrations/                            Cursor / Gemini / Copilot / Codex / generic adapters
+docs/media/                              logo, 28s demo GIF/MP4, screenshots, wallpaper assets
+integrations/                            Cursor / Gemini / Copilot / Codex / MCP (`mcp/audit_mcp.py`) / generic adapters
 security-audit/
   SKILL.md                               canonical, harness-neutral runbook
   00-methodology.md                      rules of engagement, evidence, refutation, severity, disclosure
   01 recon · 02 threat model · 03 OWASP Top 10:2025 · 04 ASVS 5.0 · 05 API · 06 authn/authz/session
   07 injection · 08 crypto + secrets · 09 supply chain + CI/CD · 10 infra/server/cloud · 11 LLM + agents
   12 dynamic testing (WSTG) · 13 business logic · 14 logging/resilience · 15 privacy · 16 databases
-  modules.json                           machine-readable module dispatch
+  modules.json · playbook.json           machine-readable module dispatch and next-step playbook hints
   languages/   php python javascript-typescript java-kotlin csharp-dotnet go ruby-rails rust c-cpp shell-bash sql-databases enforcescript-arma-reforger
   frameworks/  laravel wordpress-woocommerce custom-php-mvc django-flask-fastapi nextjs-express-node spring-boot discord-bots question2answer-cms
   databases/   postgresql mysql-mariadb sqlite sqlserver oracle mongodb redis-valkey elasticsearch-opensearch cassandra-scylla dynamodb clickhouse neo4j
