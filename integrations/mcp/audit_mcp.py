@@ -148,8 +148,9 @@ TOOLS = {
         "description": "Run approved, installed external scanners (offline). The owner is asked to approve the "
                        "exact tool list in the client UI first; without that approval nothing runs.",
         "schema": obj({"target": TARGET,
-                       "tools": {"type": "array", "items": {"type": "string"}, "minItems": 1,
-                                 "description": "tool ids from scan_plan"}}, ["target", "tools"]),
+                       "tools": {"type": "array",
+                                 "items": {"type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]*$"},
+                                 "minItems": 1, "description": "tool ids from scan_plan"}}, ["target", "tools"]),
         "argv": lambda a: ["scan", a["target"], "--run", "--tools", ",".join(a["tools"]), "--json"],
         "consent": "scan",
     },
@@ -170,7 +171,7 @@ OPTIONAL_TOOLS = {
                        "status": {"type": "string", "enum": ["full", "skimmed", "not-reviewed", "out-of-scope"]},
                        "reason": {"type": "string"}, "reviewer": {"type": "string"}, "pass": {"type": "string"}},
                       ["target"]),
-        "argv": lambda a: ["coverage", a["target"], "--json"] + sum((["--set", s] for s in a.get("set") or []), [])
+        "argv": lambda a: ["coverage", a["target"], "--json"] + ["--set=%s" % s for s in a.get("set") or []]
         + opt(a, "status") + opt(a, "reason") + opt(a, "reviewer") + opt(a, "pass"),
     }),
     "reject": ("reject", {
@@ -188,7 +189,7 @@ OPTIONAL_TOOLS = {
                        "result": {"type": "string", "enum": ["pass", "fail"]}, "note": {"type": "string"},
                        "reviewer": {"type": "string"}}, ["target"]),
         "argv": lambda a: ["spotcheck", a["target"], "--json"]
-        + sum((["--record", r] for r in a.get("record") or []), []) + opt(a, "result") + opt(a, "note")
+        + ["--record=%s" % r for r in a.get("record") or []] + opt(a, "result") + opt(a, "note")
         + opt(a, "reviewer"),
     }),
 }
@@ -197,7 +198,7 @@ OPTIONAL_TOOLS = {
 def opt(a, key, flag=None):
     if a.get(key) in (None, ""):
         return []
-    return ["--" + (flag or key.replace("_", "-")), str(a[key])]
+    return ["--%s=%s" % (flag or key.replace("_", "-"), a[key])]
 
 
 def new_finding_argv(a):
@@ -208,7 +209,7 @@ def new_finding_argv(a):
         argv += opt(a, key)
     for key in ("cwe", "owasp", "asvs", "extra_id", "trace", "reference"):
         for v in a.get(key) or []:
-            argv += ["--" + key.replace("_", "-"), str(v)]
+            argv += ["--%s=%s" % (key.replace("_", "-"), v)]
     return argv
 
 

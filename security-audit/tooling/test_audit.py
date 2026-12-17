@@ -753,6 +753,15 @@ class McpServerTest(unittest.TestCase):
         self.assertEqual(self.call("init", target=".", mode="yolo")["error"]["code"], -32602)
         self.assertEqual(self.call("status", target=".", evil=True)["error"]["code"], -32602)
         self.assertEqual(self.call("nope", target=".")["error"]["code"], -32602)
+        self.assertEqual(self.call("scan_run", target=".", tools=["semgrep,trivy"])["error"]["code"], -32602)
+        self.assertEqual(self.call("scan_run", target=".", tools=["--all"])["error"]["code"], -32602)
+        # values starting with '-' must not be misinterpreted as CLI flags
+        r = self.call("new_finding", target=".", title="- Leading dash title", priority="P2",
+                      status="Probable", cwe=["CWE-89"], owasp=["A05"],
+                      file="app/Http/Controllers/UserController.php", line=5,
+                      trace=["UserController.php:5 - sink"],
+                      refutation="- no binding", impact="- read rows", fix="--bind parameters")
+        self.assertFalse(r["result"]["isError"], r)
         # targets are confined to --root
         err = self.call("status", target=str(self.root))["error"]
         self.assertIn("outside the allowed roots", err["message"])
