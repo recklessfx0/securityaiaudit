@@ -29,7 +29,10 @@ $AUDIT scan <target> --plan             # propose external tools; ask the owner 
 $AUDIT scan <target> --native-only      # built-in sweeps only (no external tools)
 $AUDIT db <target>                      # static database design/migration/query/cache candidates
 $AUDIT deps <target> [--online]         # dependency inventory; with consent known CVEs (OSV + KEV + EPSS)
-$AUDIT new-finding <target> ...         # one finding as soon as it has a trace
+$AUDIT coverage <target> --set <path> --status full|skimmed|not-reviewed|out-of-scope [--reason ...]
+$AUDIT new-finding <target> ...         # one finding as soon as it has a trace (+ --validation-plan)
+$AUDIT reject <target> ...              # a candidate Pass B disproved, with the reason (kept for resumes)
+$AUDIT spotcheck <target> [--record F-### --result pass|fail]   # pre-final semantic spot-check
 $AUDIT validate <target>                # schema + file:line evidence + secret redaction + consistency
 $AUDIT finish <target>                  # validate + learn + render + summary.json
 $AUDIT learn <target> --from-report     # improvement proposals; ask before reporting upstream
@@ -78,7 +81,10 @@ line is out of range). Cite the exact line that carries the sink, not the top of
 - **Pass A — DISCOVER**: high recall. Grep sinks, enumerate entry points, run scanners, read risky code fully.
 - **Pass B — REFUTE**: for each candidate, argue it is NOT exploitable: framework auto-escaping/parameterisation, upstream
   validation, auth middleware, type coercion, WAF is NOT a mitigation, dead code, test-only path, config disables it.
-  Keep it only if refutation fails. Record why in the finding ("Refutation attempted: …").
+  Keep it only if refutation fails. Record why in the finding ("Refutation attempted: …"). When refutation
+  succeeds, record that too (`audit.py reject`), so the work survives a resumed session.
+  Where the harness allows it, Pass B runs in a fresh context that never saw the discoverer's reasoning
+  (`DELEGATION.md`: Hunter → Independent Verifier → Coverage Critic, with a single-agent fallback).
 - **Pass C — CHAIN**: look for combinations (SSRF → cloud metadata; XSS + weak CSP → admin takeover; IDOR + predictable IDs;
   file upload + path traversal + executable dir; info leak + weak reset token). Chains often raise severity.
 
@@ -154,9 +160,12 @@ If you find a live-looking secret: report location + type + redacted preview (fi
 
 ## 10. Definition of done (machine-checkable)
 - `audit.py validate` exits 0; `meta.status = "final"`; `meta.residual_risk` is filled.
+- The pre-final spot-check (`audit.py spotcheck`, `DELEGATION.md`) passed for every sampled finding
+  (all P0/P1 + three more) and none changed since (except in `triage` mode).
 - Every finding has `locations` (file:line), `trace`, preconditions, impact, `refutation_attempted`,
   CWE + OWASP mapping, and a minimal fix. `Confirmed` findings have a PoC or tool evidence.
-- `coverage.md` has no unexplained `not reviewed` row; unverified ASVS chapters are `not verified`,
+- `coverage.json` (rendered to `coverage.md`) has no unexplained `not-reviewed`/`out-of-scope` row and no
+  component without a valid status (`audit.py validate --strict` enforces both); unverified ASVS chapters are `not verified`,
   never `pass`. The report ends with the reviewed-coverage statement and residual risk.
 - Scanners that ran are listed in `coverage.md`/`raw/_tools.tsv`; skipped/declined tools are named as such;
   `raw/_consent.json` records the owner's tool decision.

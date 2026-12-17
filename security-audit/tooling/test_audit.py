@@ -7,6 +7,7 @@ They build a tiny Laravel-shaped project in a temporary directory, then exercise
 modules -> init -> new-finding -> validate -> render -> status -> scan -> diff. No network, no external tools.
 """
 import json
+import re
 import os
 import shutil
 import stat
@@ -218,6 +219,182 @@ class UserController {
         self.run_cli("scan", ".", "--native-only", "--offline", "--update-coverage")
         coverage = (self.proj / "security-audit-report" / "coverage.md").read_text(encoding="utf-8")
         self.assertIn("native-grep", coverage)
+
+    def cov_path(self):
+        return self.proj / "security-audit-report" / "coverage.json"
+
+    def load_cov(self):
+        data = json.loads(self.cov_path().read_text(encoding="utf-8"))
+        return data, {c["path"]: c for c in data["components"]}
+
+    def test_coverage_json_is_source_of_truth_and_renders_markdown(self):
+        self.init()
+        data, rows = self.load_cov()
+        self.assertEqual(data["schema"], "security-audit-coverage/1")
+        self.assertIn("routes/web.php", rows)
+        self.assertTrue(all(c["status"] == "not-reviewed" and c["reason"] == "" for c in data["components"]))
+        self.run_cli("coverage", ".", "--set", "./routes/web.php", "--status", "full", "--reviewer", "verifier", "--pass", "B")
+        # not-reviewed / out-of-scope without a reason is refused
+        p = self.run_cli("coverage", ".", "--set", "composer.json", "--status", "out-of-scope", expect=2)
+        self.assertIn("needs --reason", p.stderr)
+        self.run_cli("coverage", ".", "--set", "docs/legacy", "--status", "out of scope", "--reason", "dead code")
+        _, rows = self.load_cov()
+        self.assertEqual((rows["routes/web.php"]["status"], rows["routes/web.php"]["reviewer"], rows["routes/web.php"]["pass"]), ("full", "verifier", "B"))
+        self.assertEqual(rows["docs/legacy"]["status"], "out-of-scope")  # spaces normalised, new row added
+        md = (self.proj / "security-audit-report" / "coverage.md").read_text(encoding="utf-8")
+        self.assertRegex(md, r"\| `routes/web\.php` \|[^\n]*\| full \| - \| verifier \| B \|")
+        self.assertIn("| `docs/legacy` |", md)
+        # init again keeps the auditor's statuses
+        self.init()
+        _, rows = self.load_cov()
+        self.assertEqual(rows["routes/web.php"]["status"], "full")
+        status = json.loads(self.run_cli("status", ".", "--json").stdout)
+        self.assertEqual(status["coverage"]["full"], 1)
+        self.assertEqual(status["coverage"]["source"], "coverage.json")
+
+    def test_validate_strict_blocks_unexplained_or_missing_coverage(self):
+        self.init()
+        self.add_finding()
+        self.run_cli("render", ".")
+        p = self.run_cli("validate", ".", "--json")
+        warnings = json.loads(p.stdout)["warnings"]
+        self.assertTrue(any("without a reason" in w for w in warnings), warnings)
+        p = self.run_cli("validate", ".", "--strict", expect=1)
+        self.assertIn("VERDICT: FAIL", p.stdout)
+        data, _ = self.load_cov()
+        data["components"][0]["status"] = "looked at it"
+        self.cov_path().write_text(json.dumps(data), encoding="utf-8")
+        p = self.run_cli("validate", ".", "--json", expect=1)
+        self.assertTrue(any("no valid status" in e for e in json.loads(p.stdout)["errors"]))
+
+    def test_coverage_md_hand_edits_are_imported_not_lost(self):
+        self.init()
+        report = self.proj / "security-audit-report"
+        md = report / "coverage.md"
+        text = md.read_text(encoding="utf-8")
+        text = re.sub(r"(\| `routes/web\.php` \|[^|]*\|[^|]*\|) not reviewed \| - \|", r"\1 skimmed | probed controllers |", text)
+        self.assertIn("skimmed | probed controllers", text)
+        md.write_text(text, encoding="utf-8")
+        later = self.cov_path().stat().st_mtime + 10
+        os.utime(md, (later, later))
+        self.run_cli("render", ".")
+        _, rows = self.load_cov()
+        self.assertEqual((rows["routes/web.php"]["status"], rows["routes/web.php"]["reason"]), ("skimmed", "probed controllers"))
+        self.assertIn("skimmed | probed controllers", md.read_text(encoding="utf-8"))
+
+    def test_legacy_coverage_md_is_migrated(self):
+        self.init()
+        report = self.proj / "security-audit-report"
+        self.cov_path().unlink()
+        legacy = ("# Coverage ledger\n\n| Path / component | Entry points | Risk rank | Status | Reason / notes |\n"
+                  "|---|---|---|---|---|\n| `app/` | - | critical | full | read every controller |\n"
+                  "| `routes/` | 1 | high | not reviewed | out of time |\n\n## Tool coverage\n")
+        (report / "coverage.md").write_text(legacy, encoding="utf-8")
+        status = json.loads(self.run_cli("status", ".", "--json").stdout)
+        self.assertEqual(status["coverage"]["source"], "coverage.md")
+        self.assertTrue(any("migrate" in s for s in status["next"]))
+        self.run_cli("coverage", ".")
+        _, rows = self.load_cov()
+        self.assertEqual(rows["app/"]["status"], "full")
+        self.assertEqual((rows["routes/"]["status"], rows["routes/"]["reason"]), ("not-reviewed", "out of time"))
+        md = (report / "coverage.md").read_text(encoding="utf-8")
+        self.assertIn("<!-- components:start -->", md)
+        self.assertIn("## Tool coverage", md)
+
+    def test_reject_keeps_refuted_candidates_and_flags_stale_ones(self):
+        self.init()
+        ctrl = "app/Http/Controllers/UserController.php"
+        p = self.run_cli("reject", ".", "--candidate", "SQL built from request", "--file", ctrl, expect=2)
+        self.assertIn("required", p.stderr)  # no reason, no record
+        self.run_cli("reject", ".", "--candidate", "x", "--file", ctrl, "--line", "99", "--reason", "y" * 12, expect=2)
+        self.run_cli("reject", ".", "--candidate", "SQL built from request", "--file", ctrl, "--line", "5",
+                     "--rule", "dangerous-sink:sql-string-build", "--cwe", "CWE-89",
+                     "--reason", "id is cast with (int) in middleware", "--reviewer", "verifier")
+        p = self.run_cli("reject", ".", "--candidate", "SQL built from request", "--file", ctrl, "--line", "5",
+                         "--rule", "dangerous-sink:sql-string-build", "--reason", "again")
+        self.assertIn("already records", p.stdout)
+        data = self.load_findings()
+        self.assertEqual(len(data["rejected"]), 1)
+        r = data["rejected"][0]
+        self.assertEqual((r["id"], r["line"], r["reviewer"]), ("R-001", 5, "verifier"))
+        self.assertIn("SELECT", r["snippet"])
+        self.assertIn("R-001", self.run_cli("reject", ".", "--list").stdout)
+        # a finding at the refuted location gets a note and a validate warning unless it explains itself
+        p = self.add_finding()
+        self.assertIn("R-001", p.stderr)
+        w = json.loads(self.run_cli("validate", ".", "--json").stdout)["warnings"]
+        self.assertTrue(any("same location" in x for x in w), w)
+        # the code changed after the refutation -> stale warning
+        src = self.proj / ctrl
+        src.write_text(src.read_text(encoding="utf-8").replace("SELECT * FROM users", "SELECT name FROM users"),
+                       encoding="utf-8")
+        w = json.loads(self.run_cli("validate", ".", "--json", expect=None).stdout)["warnings"]
+        self.assertTrue(any("R-001" in x and "changed since it was refuted" in x for x in w), w)
+        self.run_cli("render", ".")
+        report = (self.proj / "security-audit-report" / "REPORT.md").read_text(encoding="utf-8")
+        self.assertIn("Appendix C — Refuted candidates", report)
+        self.assertIn("id is cast with (int) in middleware", report)
+        self.assertEqual(json.loads(self.run_cli("status", ".", "--json").stdout)["rejected"], 1)
+
+    def test_validation_plan_and_needs_validation_md(self):
+        self.init()
+        self.add_finding()
+        w = json.loads(self.run_cli("validate", ".", "--json").stdout)["warnings"]
+        self.assertTrue(any("F-001: Probable without a validation_plan" in x for x in w), w)
+        self.run_cli("new-finding", ".", "--title", "Hard-coded AWS key", "--priority", "P0", "--status", "Possible",
+                     "--cwe", "CWE-798", "--file", "config/keys.php", "--line", "2",
+                     "--trace", "config/keys.php:2 - literal key", "--refutation", "not a test fixture",
+                     "--impact", "cloud account access", "--fix", "rotate and load from env",
+                     "--validation-plan", "ask the owner to check the key id in IAM (never call AWS with it)")
+        self.run_cli("render", ".")
+        report = self.proj / "security-audit-report"
+        nv = (report / "NEEDS-VALIDATION.md").read_text(encoding="utf-8")
+        self.assertLess(nv.index("F-002"), nv.index("F-001"))  # P0 before P1
+        self.assertIn("check the key id in IAM", nv)
+        self.assertIn("**missing**", nv)  # F-001 has no plan
+        self.assertIn("## Validation plan", (report / "findings" / "F-002.md").read_text(encoding="utf-8"))
+        w = json.loads(self.run_cli("validate", ".", "--json").stdout)["warnings"]
+        self.assertFalse(any("F-002" in x and "validation_plan" in x for x in w), w)
+        self.run_cli("finish", ".")
+        summary = json.loads((report / "summary.json").read_text(encoding="utf-8"))
+        self.assertEqual(summary["needs_validation"], 2)
+
+    def test_spotcheck_samples_records_and_gates_final(self):
+        self.init()
+        self.add_finding()  # F-001, P1
+        for i in range(4):  # F-002..F-005, P3
+            self.run_cli("new-finding", ".", "--title", "Verbose error page %d" % i, "--priority", "P3",
+                         "--status", "Confirmed", "--cwe", "CWE-209", "--file", "routes/web.php", "--line", "3",
+                         "--trace", "routes/web.php:3 - handler", "--refutation", "debug on", "--poc", "curl",
+                         "--impact", "info leak", "--fix", "APP_DEBUG=false")
+        out = json.loads(self.run_cli("spotcheck", ".", "--json").stdout)
+        self.assertEqual(out["sample"], ["F-001", "F-002", "F-003", "F-004"])  # P1 + next three
+        report = self.proj / "security-audit-report"
+        self.assertIn("root-cause", (report / "SPOT-CHECK.md").read_text(encoding="utf-8"))
+        # final without the spot-check: strict blocks it
+        data = self.load_findings()
+        data["meta"]["status"] = "final"
+        (report / "findings.json").write_text(json.dumps(data), encoding="utf-8")
+        w = json.loads(self.run_cli("validate", ".", "--json").stdout)["warnings"]
+        self.assertTrue(any("spot-check is incomplete" in x and "F-001" in x for x in w), w)
+        self.run_cli("spotcheck", ".", "--record", "F-003", "--result", "fail", expect=2)  # fail needs a note
+        self.run_cli("spotcheck", ".", "--record", "F-001", "--record", "F-002", "--record", "F-003",
+                     "--record", "F-004", "--result", "pass", "--reviewer", "verifier", "--note", "ok")
+        w = json.loads(self.run_cli("validate", ".", "--json").stdout)["warnings"]
+        self.assertFalse(any("spot-check" in x or "spot_check" in x for x in w), w)
+        self.run_cli("spotcheck", ".", "--record", "F-003", "--result", "fail", "--note", "fix misses import()")
+        w = json.loads(self.run_cli("validate", ".", "--json").stdout)["warnings"]
+        self.assertTrue(any("F-003 failed the spot-check" in x for x in w), w)
+        self.run_cli("spotcheck", ".", "--record", "F-003", "--result", "pass", "--note", "fixed")
+        # editing a checked finding makes its result stale
+        data = self.load_findings()
+        data["findings"][0]["fix"] = "use a bound parameter and validate id"
+        (report / "findings.json").write_text(json.dumps(data), encoding="utf-8")
+        w = json.loads(self.run_cli("validate", ".", "--json").stdout)["warnings"]
+        self.assertTrue(any("F-001 changed after its spot-check" in x for x in w), w)
+        self.run_cli("render", ".")
+        self.assertIn("Appendix D — Pre-final spot-check",
+                      (report / "REPORT.md").read_text(encoding="utf-8"))
 
     def test_status_json_has_next_steps(self):
         self.run_cli("status", ".", "--json", expect=0)  # not initialised is still a valid answer
@@ -644,6 +821,20 @@ class UserController {
             self.assertIsNone(audit.cvss3_base_score("CVSS:4.0/AV:N"))
         finally:
             sys.path.pop(0)
+
+    def test_spotcheck_record_json_and_reject_blocks_traversal(self):
+        self.init()
+        self.add_finding()
+        p = self.run_cli("spotcheck", ".", "--record", "F-001", "--result", "pass", "--note", "checked", "--json")
+        sc = json.loads(p.stdout)
+        self.assertEqual(sc["done"], ["F-001"])
+        outside = self.root / "outside-secret.txt"
+        write(outside, "top-secret-outside-line\n")
+        p = self.run_cli("reject", ".", "--candidate", "traversal", "--file", "../outside-secret.txt",
+                         "--line", "1", "--reason", "test", expect=2)
+        self.assertIn("outside the target", p.stderr)
+        data = json.loads((self.proj / "security-audit-report" / "findings.json").read_text(encoding="utf-8"))
+        self.assertEqual(data.get("rejected") or [], [])
 
 
 if __name__ == "__main__":

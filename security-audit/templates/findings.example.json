@@ -97,5 +97,18 @@
       "regression_test": "gitleaks pre-commit hook and CI job; test that `config/services.php` reads `getenv('AWS_ACCESS_KEY_ID')`.",
       "references": ["CWE-798: https://cwe.mitre.org/data/definitions/798.html"]
     }
+  ],
+  "rejected": [
+    {
+      "id": "R-001",
+      "candidate": "string-built SQL in ReportController::export()",
+      "file": "src/Http/Controllers/ReportController.php",
+      "line": 31,
+      "rule": "dangerous-sink:sql-string-build",
+      "cwe": ["CWE-89"],
+      "reason": "The only interpolated value is $sort, which is checked against a hard-coded allowlist (['date','total']) at line 27 and falls back to 'date'; every user value is bound with ->bind() at line 33.",
+      "reviewer": "verifier",
+      "date": "2026-12-17"
+    }
   ]
 }
