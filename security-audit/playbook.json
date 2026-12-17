@@ -1,0 +1,158 @@
+{
+  "schema": 1,
+  "description": "Deterministic next-step hints: detected stack/artefacts -> concrete read-only checks, the module that explains them, optional tools (always consent-gated) and audit.py commands. Same match syntax as modules.json. Shown by `audit.py scan --plan` and `audit.py status --json` (key: playbook). Hints never run anything.",
+  "rules": [
+    {
+      "id": "api-spec",
+      "why": "API description (OpenAPI/Swagger/GraphQL) found",
+      "match": {"files_any": ["openapi.yaml", "openapi.yml", "openapi.json", "swagger.yaml", "swagger.yml", "swagger.json", "**/openapi.*", "**/swagger.*", "schema.graphql", "*.graphql"]},
+      "checks": [
+        "every operation declares `security`; compare the spec's auth with the middleware actually bound to each route",
+        "operations taking object ids (paths like /{id}) enforce object-level authorization (API1 BOLA)",
+        "request schemas vs model fields: no mass assignment of role/owner/price fields (API3)",
+        "GraphQL: introspection, depth/complexity limits and per-field authorization"
+      ],
+      "modules": ["05-api-security.md", "06-authn-authz-session.md"],
+      "tools": [],
+      "commands": []
+    },
+    {
+      "id": "containers",
+      "why": "Dockerfile or Compose file found",
+      "match": {"files_any": ["Dockerfile", "*.Dockerfile", "Dockerfile.*", "docker-compose.yml", "docker-compose.yaml", "compose.yml", "compose.yaml", "docker-compose.*.yml"]},
+      "checks": [
+        "image runs as a non-root USER; base images pinned by digest or exact tag, not :latest",
+        "no secrets in ENV/ARG/COPY layers (.env, keys, tokens)",
+        "Compose: no privileged containers, docker.sock or host-root mounts, no databases published on 0.0.0.0"
+      ],
+      "modules": ["09-supply-chain-cicd.md", "10-infra-server-cloud.md"],
+      "tools": ["hadolint", "trivy"],
+      "commands": []
+    },
+    {
+      "id": "dependencies",
+      "why": "dependency lockfile found",
+      "match": {"files_any": ["package-lock.json", "yarn.lock", "pnpm-lock.yaml", "composer.lock", "poetry.lock", "Pipfile.lock", "uv.lock", "requirements.txt", "go.sum", "Cargo.lock", "Gemfile.lock", "packages.lock.json", "pubspec.lock"]},
+      "checks": [
+        "inventory dependencies offline, then (with the owner's consent) look up known CVEs",
+        "for each vulnerable package: is the vulnerable function/feature reachable? record only reachable ones",
+        "unpinned or private/non-registry packages are coverage gaps, not clean"
+      ],
+      "modules": ["09-supply-chain-cicd.md"],
+      "tools": ["osv-scanner"],
+      "commands": [
+        {"run": "audit.py deps <target>", "done_if": "deps-inventory.json"},
+        {"run": "audit.py deps <target> --online", "consent": true, "done_if": "vuln-audit.json"}
+      ]
+    },
+    {
+      "id": "database-migrations",
+      "why": "SQL schema/migrations or ORM schema found",
+      "match": {"any": [
+        {"dirs_any": ["migrations", "db/migrate", "database/migrations", "prisma", "alembic", "drizzle", "sql"]},
+        {"files_any": ["*.sql", "schema.prisma", "**/schema.prisma", "alembic.ini", "flyway.conf", "liquibase.properties"]}
+      ]},
+      "checks": [
+        "run the database lane: schema constraints, migrations (locking, destructive changes), raw query building, cache invalidation",
+        "least-privilege DB users and no credentials in migrations or seed files",
+        "row-level/tenant isolation is enforced in queries, not only in the UI"
+      ],
+      "modules": ["16-databases.md"],
+      "tools": ["sqlfluff", "squawk"],
+      "commands": [{"run": "audit.py db <target>", "done_if": "db-audit.json"}]
+    },
+    {
+      "id": "ci-cd",
+      "why": "CI/CD pipeline definitions found",
+      "match": {"any": [
+        {"dirs_any": [".github/workflows"]},
+        {"files_any": [".gitlab-ci.yml", "Jenkinsfile", "azure-pipelines.yml", "bitbucket-pipelines.yml", ".circleci/config.yml"]}
+      ]},
+      "checks": [
+        "pull_request_target / workflow_run never check out and run untrusted PR code with secrets",
+        "third-party actions pinned to a commit SHA; GITHUB_TOKEN `permissions:` minimal",
+        "no script injection from ${{ github.event.* }} into run: steps; secrets never echoed"
+      ],
+      "modules": ["09-supply-chain-cicd.md"],
+      "tools": ["zizmor", "actionlint"],
+      "commands": []
+    },
+    {
+      "id": "infrastructure-as-code",
+      "why": "Terraform/Kubernetes/Helm definitions found",
+      "match": {"any": [
+        {"files_any": ["*.tf", "*.tfvars", "Chart.yaml", "kustomization.yaml", "kustomization.yml"]},
+        {"dirs_any": ["k8s", "kubernetes", "helm", "charts", "terraform", "infra"]}
+      ]},
+      "checks": [
+        "no public buckets, 0.0.0.0/0 admin ports, wildcard IAM actions or plaintext secrets in state/vars",
+        "pods: runAsNonRoot, no privileged/hostPath/hostNetwork, resource limits, NetworkPolicies",
+        "encryption at rest and in transit for data stores"
+      ],
+      "modules": ["10-infra-server-cloud.md"],
+      "tools": ["checkov", "trivy", "kube-linter"],
+      "commands": []
+    },
+    {
+      "id": "secret-files",
+      "why": "environment or key files present in the tree",
+      "match": {"files_any": [".env", ".env.*", "*.pem", "*.key", "*.p12", "*.pfx", "id_rsa", "id_ed25519", "credentials.json", "service-account*.json"]},
+      "checks": [
+        "is the file tracked by git or shipped in an image/artifact? (`git ls-files`, .dockerignore)",
+        "treat any real secret found as exposed: rotate first, then purge history; never print it in full",
+        "secrets come from the environment/secret manager in production"
+      ],
+      "modules": ["08-crypto-secrets.md"],
+      "tools": ["gitleaks", "trufflehog"],
+      "commands": []
+    },
+    {
+      "id": "web-server-config",
+      "why": "web server / reverse proxy configuration found",
+      "match": {"files_any": ["nginx.conf", "*.nginx", "**/nginx/*.conf", ".htaccess", "httpd.conf", "apache2.conf", "Caddyfile", "web.config"]},
+      "checks": [
+        "TLS: only TLS 1.2+, HSTS, http->https redirect; security headers (CSP, nosniff, frame-ancestors, Referrer-Policy)",
+        "no directory listing, no serving of dotfiles/backups (.git, .env, *.bak), upload dirs not executable",
+        "with the owner's written authorisation for a staging URL: verify the live headers read-only"
+      ],
+      "modules": ["10-infra-server-cloud.md"],
+      "tools": [],
+      "commands": [{"run": "audit.py probe <target> --authorized-url <staging-url>", "consent": true, "done_if": "probe.json"}]
+    },
+    {
+      "id": "llm-features",
+      "why": "LLM SDK or agent framework referenced",
+      "match": {"any": [
+        {"contains": [{"file": "package.json", "patterns": ["\"openai\"", "\"@anthropic-ai/", "\"langchain", "\"@langchain/", "\"ai\":", "\"@modelcontextprotocol/"]}]},
+        {"contains": [{"file": "requirements*.txt", "patterns": ["openai", "anthropic", "langchain", "llama", "transformers", "mcp"]}]},
+        {"contains": [{"file": "pyproject.toml", "patterns": ["openai", "anthropic", "langchain", "llama-index", "mcp"]}]}
+      ]},
+      "checks": [
+        "untrusted content (user input, retrieved documents, tool output) cannot change instructions or trigger privileged tools",
+        "model output is treated as untrusted before it reaches HTML, SQL, shell, file paths or other tools",
+        "per-user data isolation in RAG/memory; secrets never in prompts; cost/rate limits"
+      ],
+      "modules": ["11-llm-ai-agents.md"],
+      "tools": ["promptfoo", "garak"],
+      "commands": []
+    },
+    {
+      "id": "file-uploads",
+      "why": "file upload handling referenced",
+      "match": {"any": [
+        {"contains": [{"file": "**/*.php", "patterns": ["move_uploaded_file", "\\$_FILES"]}]},
+        {"contains": [{"file": "**/*.js", "patterns": ["multer", "formidable", "busboy"]}]},
+        {"contains": [{"file": "**/*.ts", "patterns": ["multer", "formidable", "busboy"]}]},
+        {"contains": [{"file": "**/*.py", "patterns": ["UploadFile", "request.files", "FileField"]}]}
+      ]},
+      "checks": [
+        "type is checked by content (magic bytes) and an allowlist, not by the client's extension/MIME",
+        "stored outside the web root or in a non-executable location with a server-generated name",
+        "size limits, path traversal in filenames, and served with Content-Disposition / correct Content-Type"
+      ],
+      "modules": ["07-injection-and-input.md"],
+      "tools": [],
+      "commands": []
+    }
+  ]
+}

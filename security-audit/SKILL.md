@@ -79,6 +79,7 @@ manual probe proves the detection wrong; then record why in `coverage.md`.
 ```bash
 $AUDIT scan <target> --offline         # default: no network; built-in sweeps only unless approved
 $AUDIT scan <target> --plan            # show optional external tools, installed/applicable, no execution
+                                       # + "Suggested next checks" from playbook.json (also in status --json)
 $AUDIT scan <target> --update-coverage # copy the tool table into coverage.md
 $AUDIT db <target>                     # static database design/migration/query/cache candidates
 $AUDIT deps <target>                   # offline: parse lockfiles -> deps-inventory.json, show what --online would send
@@ -108,6 +109,12 @@ tooling.
 
 The consent decision is saved in `raw/_consent.json` and shown in the final report. A tool that was not
 installed or not approved is reported as skipped, never as clean.
+
+The plan ends with **playbook hints** (`security-audit/playbook.json`). They map what was detected
+(OpenAPI spec, Dockerfile/Compose, lockfiles, migrations, CI, IaC, key files, web-server config, LLM SDKs,
+uploads) to concrete read-only checks, the module to read, optional tools and `audit.py` commands.
+Commands already run are marked done. Hints never run anything, and tools or online steps in them still
+need the owner's consent.
 
 Read `security-audit-report/inventory.md` and `raw/`:
 - `inventory.md` — stack, databases, entry points, route hints, risky files, modules to load.
@@ -219,7 +226,7 @@ $AUDIT learn <target> --report --yes      # only after explicit owner approval
 | deep | standard + full coverage ledger + threat model + chains + config + CI/CD | `02`, `10`, full `coverage.md` |
 | diff | only changed files + callers/callees | `audit.py diff <target> --base origin/main` |
 | llm | `11-llm-ai-agents.md` end-to-end incl. adversarial prompt suite | prompt-injection canary checks |
-| config | server / infra / headers / TLS / cloud | `10`, no code findings unless they affect config |
+| config | server / infra / headers / TLS / cloud | `10`; live headers/TLS only via `audit.py probe --authorized-url` after the owner authorises the URL |
 
 ## Context and resume discipline
 

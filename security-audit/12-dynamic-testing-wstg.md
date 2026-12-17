@@ -3,6 +3,30 @@
 Precondition: user confirmed target is owned/authorised and **non-production or low-impact window**. Record scope, timestamps, tools, rate limits in `security-audit-report/dynamic-log.md`.
 Rate-limit everything (≤ 5 req/s default), use test accounts you created, stop on instability.
 
+## Lightest step: read-only TLS & header probe (`audit.py probe`)
+Before any active testing, and in `config` mode, verify the live configuration with the built-in probe
+(stdlib only, no external binary). Run it only for a URL the owner authorised, in their window:
+
+```bash
+audit.py probe <target> --authorized-url https://staging.example.com/ --yes \
+  --authorized-by "owner, chat 2026-12-18" --window "2026-12-18 10:00-12:00 UTC"
+```
+
+It makes at most four connections:
+
+- a TLS handshake (certificate trust, expiry, negotiated version);
+- a TLS 1.0/1.1 handshake attempt;
+- one `GET` with a foreign `Origin` header, which checks HSTS, CSP quality, frame protection, nosniff,
+  Referrer-Policy, version banners, CORS reflection and cookie `Secure`/`HttpOnly`/`SameSite`;
+- for HTTPS on the default port, one plain `http://` request to check the redirect to HTTPS.
+
+It follows no redirects, sends no payloads, does no crawling or logins, and never stores cookie values.
+Without `--yes` it asks at a terminal and refuses otherwise. The approval is recorded in
+`raw/_probe_consent.json`, and results go to `probe.md` / `probe.json`.
+
+Results are **candidates**: confirm each in the server or app config and record the finding at that
+config `file:line`. An unreachable target is reported as `untested`, never as pass.
+
 ## Phases
 1. **INFO** — fingerprint server/framework/versions (headers, error pages, `robots.txt`, `sitemap.xml`, `/.well-known/`, JS bundles & source maps, API docs), map content/endpoints (spider + manual), identify entry points, identify tech via `whatweb`/`wappalyzer`.
 2. **CONF** — headers/TLS (`testssl.sh`), HTTP methods, backup/old files, admin interfaces, default creds on panels, cloud storage, subdomain takeover, HTTP smuggling hints (CL.TE/TE.CL via safe probes only), CORS, cache poisoning/deception.

@@ -171,6 +171,36 @@ def main(argv):
         if exists(rel) and "security-audit/SKILL.md" not in read(rel):
             errors.append(f"{rel} must point to security-audit/SKILL.md")
 
+    # 4d. playbook.json: modules exist, tools are in the catalog, ids unique, commands consent-marked
+    try:
+        playbook = json.loads(read("security-audit/playbook.json"))
+    except (OSError, ValueError) as e:
+        errors.append(f"security-audit/playbook.json: invalid or missing ({e})")
+        playbook = {}
+    try:
+        tool_ids = {t["id"] for t in json.loads(read("security-audit/tooling/tools.json")).get("tools", [])}
+    except (OSError, ValueError):
+        tool_ids = set()
+    seen_rules = set()
+    for rule in playbook.get("rules", []):
+        rid = rule.get("id", "?")
+        if rid in seen_rules:
+            errors.append(f"playbook.json: duplicate rule id {rid}")
+        seen_rules.add(rid)
+        if not rule.get("match") or not rule.get("checks"):
+            errors.append(f"playbook.json {rid}: needs match and checks")
+        for m in rule.get("modules", []):
+            if not exists("security-audit/" + m):
+                errors.append(f"playbook.json {rid}: module {m} does not exist")
+        for t in rule.get("tools", []):
+            if tool_ids and t not in tool_ids:
+                errors.append(f"playbook.json {rid}: tool {t} is not in tools.json")
+        for c in rule.get("commands", []):
+            if not str(c.get("run", "")).startswith("audit.py "):
+                errors.append(f"playbook.json {rid}: commands must be audit.py invocations")
+            if any(x in c.get("run", "") for x in ("--online", "probe", "--run")) and not c.get("consent"):
+                errors.append(f"playbook.json {rid}: {c.get('run')} needs \"consent\": true")
+
     # 5. templates and JSON files
     for name in REQUIRED_TEMPLATES:
         if not exists("security-audit/templates/" + name):

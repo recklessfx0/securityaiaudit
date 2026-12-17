@@ -72,7 +72,8 @@ class UserController {
         env = dict(os.environ)
         env["PYTHONIOENCODING"] = "utf-8"
         p = subprocess.run([sys.executable, str(AUDIT)] + [str(a) for a in args],
-                           cwd=str(cwd or self.proj), capture_output=True, text=True, env=env, timeout=120)
+                           cwd=str(cwd or self.proj), capture_output=True, text=True, env=env, timeout=120,
+                           stdin=subprocess.DEVNULL)
         if expect is not None:
             self.assertEqual(p.returncode, expect, "command failed: %s\nstdout:\n%s\nstderr:\n%s" %
                              (" ".join(str(a) for a in args), p.stdout, p.stderr))
@@ -218,6 +219,138 @@ class UserController {
         self.run_cli("scan", ".", "--native-only", "--offline", "--update-coverage")
         coverage = (self.proj / "security-audit-report" / "coverage.md").read_text(encoding="utf-8")
         self.assertIn("native-grep", coverage)
+
+    def test_playbook_hints_are_deterministic_and_track_done_commands(self):
+        self.init()
+        plan = json.loads(self.run_cli("scan", ".", "--plan", "--json").stdout)
+        ids = [h["id"] for h in plan["playbook"]]
+        for expected in ("containers", "ci-cd", "secret-files"):
+            self.assertIn(expected, ids)
+        self.assertNotIn("dependencies", ids)  # composer.json without a lockfile
+        self.assertNotIn("file-uploads", ids)  # no upload code in the fixture
+        containers = next(h for h in plan["playbook"] if h["id"] == "containers")
+        self.assertEqual(containers["evidence"], ["Dockerfile"])
+        self.assertTrue(all(t["consent"] for t in containers["tools"]))
+        again = json.loads(self.run_cli("scan", ".", "--plan", "--json").stdout)["playbook"]
+        self.assertEqual(again, plan["playbook"])
+        write(self.proj / "composer.lock", json.dumps({"packages": [{"name": "monolog/monolog", "version": "2.0.0"}]}))
+        hints = {h["id"]: h for h in json.loads(self.run_cli("status", ".", "--json").stdout)["playbook"]}
+        cmds = hints["dependencies"]["commands"]
+        self.assertEqual([(c["consent"], c["done"]) for c in cmds], [(False, False), (True, False)])
+        self.run_cli("deps", ".")
+        hints = {h["id"]: h for h in json.loads(self.run_cli("status", ".", "--json").stdout)["playbook"]}
+        self.assertEqual([c["done"] for c in hints["dependencies"]["commands"]], [True, False])
+
+    def start_http(self, headers):
+        import http.server
+        import threading
+        hits = []
+
+        class Handler(http.server.BaseHTTPRequestHandler):
+            def do_GET(self):
+                hits.append(dict(self.headers))
+                self.send_response(200)
+                for k, v in headers(self.headers):
+                    self.send_header(k, v)
+                self.send_header("Content-Length", "2")
+                self.end_headers()
+                self.wfile.write(b"ok")
+
+            def log_message(self, *a):
+                pass
+
+        srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+        self.addCleanup(srv.server_close)
+        self.addCleanup(srv.shutdown)
+        return "http://127.0.0.1:%d/app" % srv.server_address[1], hits
+
+    def test_probe_needs_authorisation_and_a_safe_url(self):
+        url, hits = self.start_http(lambda h: [])
+        p = self.run_cli("probe", ".", "--authorized-url", url, expect=2)
+        self.assertIn("--yes", p.stderr)
+        self.assertEqual(hits, [])  # nothing was sent
+        self.assertFalse((self.proj / "security-audit-report" / "raw" / "_probe_consent.json").exists())
+        for bad in ("ftp://127.0.0.1/", "http://user:pw@127.0.0.1/", "http:///nohost", "file:///etc/passwd"):
+            self.run_cli("probe", ".", "--authorized-url", bad, "--yes", expect=2)
+        self.assertEqual(hits, [])
+        # an unreachable target yields "untested", never a pass/fail about headers or TLS
+        import socket
+        with socket.socket() as s:
+            s.bind(("127.0.0.1", 0))
+            closed = s.getsockname()[1]
+        for scheme in ("http", "https"):
+            self.run_cli("probe", ".", "--authorized-url", "%s://127.0.0.1:%d/" % (scheme, closed), "--yes",
+                         "--timeout", "3")
+            rec = json.loads((self.proj / "security-audit-report" / "probe.json").read_text(encoding="utf-8"))
+            self.assertEqual({c["result"] for c in rec["checks"]}, {"untested"}, rec["checks"])
+
+    def test_probe_reports_header_candidates_without_storing_cookie_values(self):
+        def headers(req):
+            return [("Set-Cookie", "sid=supersecretvalue123; Path=/"),
+                    ("Set-Cookie", "csrf=tok999; Path=/; SameSite=Lax; HttpOnly"),
+                    ("Access-Control-Allow-Origin", req.get("Origin", "")),
+                    ("Access-Control-Allow-Credentials", "true"),
+                    ("Server", "nginx/1.18.0"), ("X-Content-Type-Options", "nosniff")]
+        url, hits = self.start_http(headers)
+        self.run_cli("probe", ".", "--authorized-url", url, "--yes", "--authorized-by", "owner (chat)",
+                     "--window", "today")
+        self.assertEqual(len(hits), 1)  # exactly one GET for an http:// URL
+        self.assertIn("read-only", hits[0].get("User-Agent", ""))
+        report = self.proj / "security-audit-report"
+        rec = json.loads((report / "probe.json").read_text(encoding="utf-8"))
+        res = {c["id"]: c for c in rec["checks"]}
+        self.assertEqual(res["csp"]["result"], "fail")
+        self.assertEqual((res["cors"]["result"], res["cors"]["cwe"]), ("fail", "CWE-942"))
+        self.assertIn("credentials", res["cors"]["detail"])
+        self.assertEqual(res["version-disclosure"]["result"], "warn")
+        self.assertEqual(res["hsts"]["result"], "n/a")
+        self.assertEqual(res["nosniff"]["result"], "pass")
+        self.assertEqual(res["cookie:sid"]["result"], "warn")  # no HttpOnly / SameSite (http, so Secure n/a)
+        self.assertEqual(res["cookie:csrf"]["result"], "pass")
+        self.assertEqual(rec["requests"], 1)
+        consent = json.loads((report / "raw" / "_probe_consent.json").read_text(encoding="utf-8"))
+        self.assertEqual(consent["authorized_by"], "owner (chat)")
+        for f in (report / "probe.json", report / "probe.md"):
+            text = f.read_text(encoding="utf-8")
+            self.assertNotIn("supersecretvalue123", text)
+            self.assertNotIn("tok999", text)
+        self.assertIn("candidates", (report / "probe.md").read_text(encoding="utf-8"))
+
+    def test_probe_analysis_of_tls_and_strong_headers(self):
+        sys.path.insert(0, str(HERE))
+        try:
+            import audit
+        finally:
+            sys.path.pop(0)
+        tls = {"checked": True, "verified": False, "verify_error": "self-signed certificate",
+               "version": "TLSv1.2", "legacy_accepted": "TLSv1"}
+        http = {"status": 200, "headers": [
+            ("Strict-Transport-Security", "max-age=63072000; includeSubDomains"),
+            ("Content-Security-Policy", "default-src 'self'; script-src 'self' 'nonce-abc'; object-src 'none'; "
+                                        "base-uri 'none'; frame-ancestors 'none'"),
+            ("X-Content-Type-Options", "nosniff"), ("Referrer-Policy", "no-referrer")],
+            "cookies": [audit.parse_set_cookie("sid=x; Secure; HttpOnly; SameSite=Strict"),
+                        audit.parse_set_cookie("pref=y; SameSite=None")]}
+        res = {c["id"]: c for c in audit.analyse_probe("https", tls, http, {"status": 200, "location": ""})}
+        self.assertEqual((res["tls-certificate"]["result"], res["tls-certificate"]["cwe"]), ("fail", "CWE-295"))
+        self.assertEqual(res["tls-version"]["result"], "pass")
+        self.assertEqual(res["tls-legacy"]["result"], "fail")
+        self.assertEqual(res["http-redirect"]["result"], "fail")
+        for ok in ("hsts", "csp", "framing", "nosniff", "cors", "cookie:sid"):
+            self.assertEqual(res[ok]["result"], "pass", res[ok])
+        self.assertEqual((res["cookie:pref"]["result"], res["cookie:pref"]["cwe"]), ("fail", "CWE-614"))
+        weak = audit.analyse_probe("https", {"checked": True, "verified": True, "version": "TLSv1.3",
+                                             "legacy_accepted": False}, {"status": 200, "headers": [
+            ("Content-Security-Policy", "script-src * 'unsafe-inline' 'unsafe-eval'"),
+            ("Strict-Transport-Security", "max-age=300")], "cookies": []},
+            {"status": 301, "location": "https://example.test/"})
+        res = {c["id"]: c for c in weak}
+        self.assertEqual(res["csp"]["result"], "warn")
+        self.assertIn("'unsafe-inline'", res["csp"]["detail"])
+        self.assertEqual(res["hsts"]["result"], "warn")
+        self.assertEqual(res["http-redirect"]["result"], "pass")
+        self.assertEqual(res["tls-legacy"]["result"], "pass")
 
     def test_status_json_has_next_steps(self):
         self.run_cli("status", ".", "--json", expect=0)  # not initialised is still a valid answer

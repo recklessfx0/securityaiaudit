@@ -249,6 +249,9 @@ $AUDIT init . --mode standard        # findings.json, inventory, coverage, threa
 $AUDIT scan . --native-only          # built-in sweeps, no external tools
 $AUDIT deps .                        # dependency inventory (offline)
 $AUDIT db .                          # database candidates (if databases are detected)
+$AUDIT scan . --plan                 # optional tools + playbook hints: what to check next, and why
+# only for a URL the owner authorised: read-only TLS/HSTS/CSP/CORS/cookie check, no payloads
+$AUDIT probe . --authorized-url https://staging.example.com/ --yes --authorized-by "owner"
 
 # Read raw/*.txt: these are hypotheses. Trace and refute each one, then record survivors:
 $AUDIT new-finding . --title "SQL injection in account lookup" --priority P1 --status Probable \
