@@ -5,8 +5,15 @@ Target: `<path>` · Mode: `<triage|standard|deep|diff|llm|config>` · Date: `<YY
 **Status legend**: `full` (read every line of the component and its callers) · `skimmed` (targeted probes only) ·
 `not reviewed` · `out of scope`. Never write “no vulnerabilities”: write “none within the reviewed coverage”.
 
-| Path / component | Entry points | Risk rank | Status (full / skimmed / not reviewed / out of scope) | Reason / notes |
-|---|---|---|---|---|
+The component table is generated from `coverage.json` (source of truth, schema `templates/coverage.schema.json`).
+Update it with `audit.py coverage <target> --set <path> --status <full|skimmed|not-reviewed|out-of-scope> --reason "…"
+[--reviewer hunter|verifier|critic] [--pass A|B|spot-check]`. Hand edits to the table are imported on the next
+`coverage` / `render` / `finish`.
+
+<!-- components:start -->
+| Path / component | Entry points | Risk rank | Status | Reason | Reviewer | Pass | Notes |
+|---|---|---|---|---|---|---|---|
+<!-- components:end -->
 
 ## Tool coverage
 

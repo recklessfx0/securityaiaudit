@@ -15,7 +15,8 @@ next. Use it instead of inventing file formats.
 
 **This is the canonical, harness-neutral skill.** Claude Code loads the adapter at
 `.claude/skills/security-audit/SKILL.md`; Codex/Cursor/Gemini/Copilot/OpenCode/other agents load
-`AGENTS.md` or the adapter in `integrations/`. All of them point back to this file, so the workflow stays
+`AGENTS.md` or the adapter in `integrations/`; MCP clients can call `audit.py` as typed tools through
+`integrations/mcp/audit_mcp.py` (same commands, same consent rules). All of them point back to this file, so the workflow stays
 identical across harnesses.
 
 ```bash
@@ -110,6 +111,17 @@ tooling.
 The consent decision is saved in `raw/_consent.json` and shown in the final report. A tool that was not
 installed or not approved is reported as skipped, never as clean.
 
+Approved tools run with a timeout (`--timeout`, default 300 s; per tool: `--tool-timeout semgrep=900`).
+A timeout kills the tool's whole process tree and keeps its partial output. Every run is classified as
+`ok`, `findings`, `cached`, `timeout`, `missing-config`, `nonzero-exit`, `not-installed` or `error`. Only
+the first three count as "ran"; the others are coverage gaps that the report names. A non-zero exit with
+usable output is `findings` (most scanners do that), not a failure.
+
+Results are cached in `raw/_cache.json` for 24 h (`--cache-max-age`). The key is the tool id, its version,
+a SHA-256 of the target's files plus git HEAD, and the command line, so any change re-runs the tool. Use
+`--no-cache` to force a fresh run. Cached output is redacted, and cache hits are shown in `_tools.tsv`,
+`coverage.md` and the report.
+
 The plan ends with **playbook hints** (`security-audit/playbook.json`). They map what was detected
 (OpenAPI spec, Dockerfile/Compose, lockfiles, migrations, CI, IaC, key files, web-server config, LLM SDKs,
 uploads) to concrete read-only checks, the module to read, optional tools and `audit.py` commands.
@@ -120,14 +132,29 @@ Read `security-audit-report/inventory.md` and `raw/`:
 - `inventory.md` — stack, databases, entry points, route hints, risky files, modules to load.
 - `db-audit.md` / `db-audit.json` — static database candidates; each still needs REFUTE.
 - `raw/grep-*.txt` — hypotheses, never findings. Every hit goes through REFUTE.
-- `raw/_tools.tsv` / `_scan.json` — what actually ran; never claim a skipped tool ran.
+- `raw/_tools.tsv` / `_scan.json` — what actually ran (`class`, exit code, duration, cache hit) and what
+  failed (`_scan.json` → `failed`); never claim a skipped, timed-out or failed tool ran.
 
 Fill the coverage ledger *before* deep-diving: every component gets `full`, `skimmed`, `not reviewed`
-or `out of scope` plus a reason. Big repos: authn/session → authz/object access → payment/credits →
+or `out of scope` plus a reason. `coverage.json` is the source of truth; `coverage.md` is rendered from it:
+
+```bash
+$AUDIT coverage <target>                                   # list components, statuses, gaps
+$AUDIT coverage <target> --set src/auth/ --status full --reviewer hunter --pass A
+$AUDIT coverage <target> --set vendor/legacy/ --status out-of-scope --reason "not deployed"
+```
+
+`not-reviewed` and `out-of-scope` need `--reason`; `validate` warns about unexplained gaps and
+`validate --strict` blocks a final report on them. Big repos: authn/session → authz/object access → payment/credits →
 upload/download → deserialisation/eval/exec → admin/internal → webhooks/queues → API handlers →
 installers/migrations → CI/CD → the rest.
 
 ## Step 3 — Audit loop (per risk-ranked component)
+
+If the harness can start subagents or fresh sessions, follow `security-audit/DELEGATION.md`: a **Hunter**
+discovers and traces, an **Independent Verifier** (fresh context, facts-only candidate brief) runs Pass B
+before anything is recorded, and a **Coverage Critic** checks the ledger for blind spots. Without subagents,
+use its single-agent fallback.
 
 `DISCOVER` (high recall) → `TRACE` (source → sink with `file:line`) → `REFUTE` (try to prove it is NOT
 exploitable) → `RATE` (CVSS v4.0 + context) → `RECORD` (immediately, not at the end).
@@ -142,8 +169,22 @@ $AUDIT new-finding <target> \
   --trace "line 42: interpolated into SELECT" \
   --refutation "checked prepare(), casts and middleware; none apply" \
   --impact "read/modify any account" --fix "use a bound parameter" \
-  --poc "static analysis only"
+  --poc "static analysis only" \
+  --validation-plan "on staging: send a single quote in email and confirm a SQL error or changed rows"
 ```
+
+Record each candidate that Pass B **disproves**, too. It is not a finding, but the refutation is kept in
+`findings.json` (`rejected[]`) so a resumed or follow-up audit does not spend tokens re-discovering it:
+
+```bash
+$AUDIT reject <target> --candidate "string-built SQL in export()" \
+  --file src/ReportController.php --line 31 --rule dangerous-sink:sql-string-build \
+  --reason "sort column checked against a hard-coded allowlist at :27; values bound at :33" --reviewer verifier
+$AUDIT reject <target> --list      # read this first when resuming, before re-triaging raw/grep-*.txt
+```
+
+`new-finding` warns when a location was refuted before; `validate` warns when refuted code has changed
+since (re-check the refutation).
 
 Rules that keep recall high and false positives low:
 - One finding per **root cause**; list every instance under `locations`/`trace`.
@@ -154,6 +195,8 @@ Rules that keep recall high and false positives low:
 - Chains (SSRF → metadata; XSS + weak CSP → admin takeover; IDOR + predictable IDs; upload + traversal;
   info leak + weak reset) often raise severity — record the chain in `impact`.
 - Pass B is mandatory. If `refutation_attempted` is empty, the finding is not finished.
+- Every `Probable`/`Possible` finding gets a `--validation-plan`: the exact local or staging check that
+  would confirm or disprove it. They are collected in `NEEDS-VALIDATION.md` for the human reviewer.
 
 ## Step 4 — Validate, finish, hand off
 
@@ -166,6 +209,16 @@ $AUDIT finish <target>       # validate + learn + render + summary.json (saved r
 missing trace, missing refutation, `Confirmed` without a PoC, `P0/P1` still `Possible`, stale report,
 unreviewed coverage. Fix them or justify them in the report.
 
+Before `final`, run the pre-final semantic spot-check from `DELEGATION.md` (guards really apply to the
+route, fixes close the root cause for every location):
+
+```bash
+$AUDIT spotcheck <target>        # samples every P0/P1 + 3 more, writes SPOT-CHECK.md
+$AUDIT spotcheck <target> --record F-001 --result pass --reviewer verifier --note "…"
+```
+
+`validate --strict` blocks a `final` report whose spot-check is missing, incomplete, failed or stale.
+
 Put narrative in `findings.json` `meta` (`executive_summary`, `positive_observations`, `compliance`,
 `residual_risk`) — `REPORT.md` is generated. Then set `meta.status = "final"`, run
 `$AUDIT validate --strict`, and run `$AUDIT finish` again.
@@ -175,6 +228,8 @@ Put narrative in `findings.json` `meta` (`executive_summary`, `positive_observat
 - `REPORT.md` — full human report (scope/consent, findings, coverage, standards, learning, artefacts);
 - `findings/F-###.md` — per-finding evidence and fix;
 - `summary.json` — machine-readable counts, tools/consent, coverage, learning;
+- `coverage.md` — re-rendered from `coverage.json`;
+- `NEEDS-VALIDATION.md` — non-`Confirmed` findings, highest priority first, with their validation plans;
 - `findings.sarif` — SARIF 2.1.0 (upload with `github/codeql-action/upload-sarif`, or open in an IDE viewer);
 - `learning.md` / `learning.json` — improvement proposals and upstream issue drafts;
 - `learning/drafts/` — draft language/framework modules for unknown stacks.
@@ -213,7 +268,10 @@ $AUDIT learn <target> --report --yes      # only after explicit owner approval
 - [ ] `audit.py validate` exits 0; `meta.status=final`; `residual_risk` filled.
 - [ ] If databases were detected, `16-databases.md` + engine module reviewed, `audit.py db` run, and its
       candidates either refuted or recorded as findings.
-- [ ] Every `not reviewed` coverage row has a reason; ASVS chapters are `not verified`, not `pass`.
+- [ ] Every `not-reviewed`/`out-of-scope` row in `coverage.json` has a reason (`audit.py coverage`);
+      ASVS chapters are `not verified`, not `pass`.
+- [ ] Pass B ran in a separate context (`DELEGATION.md`) or the single-agent fallback is stated in
+      `residual_risk`; the pre-final spot-check is recorded.
 - [ ] `audit.py finish` saved `REPORT.md`, `summary.json`, `learning.md`/`learning.json`, and drafts.
 - [ ] The owner was asked whether to report learning proposals upstream; nothing was posted without consent.
 - [ ] No pack/self findings, no full secrets, no invented CVE/line/tool output.
@@ -232,7 +290,8 @@ $AUDIT learn <target> --report --yes      # only after explicit owner approval
 
 - Never paste whole files into the report; cite `file:line` and 5–10 lines of evidence.
 - For a large repo, audit one component per turn, record findings, update `coverage.md`, then continue.
-  A later session can resume from `findings.json`, `inventory.md`, `coverage.md` and `.audit-state.json`.
+  A later session can resume from `findings.json` (including `rejected[]`), `inventory.md`, `coverage.json`
+  and `.audit-state.json`.
 - `audit.py status --json` is the machine-readable resume point; run it first in a new session.
 - Dynamic testing: only after the user names the URL/environment and window; respect rate limits; stop at
   proof; never exfiltrate, persist, brute-force real accounts or run DoS/load tests.
