@@ -822,6 +822,20 @@ class UserController {
         finally:
             sys.path.pop(0)
 
+    def test_spotcheck_record_json_and_reject_blocks_traversal(self):
+        self.init()
+        self.add_finding()
+        p = self.run_cli("spotcheck", ".", "--record", "F-001", "--result", "pass", "--note", "checked", "--json")
+        sc = json.loads(p.stdout)
+        self.assertEqual(sc["done"], ["F-001"])
+        outside = self.root / "outside-secret.txt"
+        write(outside, "top-secret-outside-line\n")
+        p = self.run_cli("reject", ".", "--candidate", "traversal", "--file", "../outside-secret.txt",
+                         "--line", "1", "--reason", "test", expect=2)
+        self.assertIn("outside the target", p.stderr)
+        data = json.loads((self.proj / "security-audit-report" / "findings.json").read_text(encoding="utf-8"))
+        self.assertEqual(data.get("rejected") or [], [])
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

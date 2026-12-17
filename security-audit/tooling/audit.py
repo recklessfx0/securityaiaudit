@@ -3302,7 +3302,8 @@ def cmd_spotcheck(args) -> int:
                             "date": today(), "fingerprint": finding_fingerprint(by_id[fid])}
             if fid not in sample:
                 sample.append(fid)
-            print("[spotcheck] %s -> %s%s" % (fid, args.result, (" (" + args.note + ")") if args.note else ""))
+            print("[spotcheck] %s -> %s%s" % (fid, args.result, (" (" + args.note + ")") if args.note else ""),
+                  file=sys.stderr if args.json else sys.stdout)
         changed = True
     if changed or sc.get("sample") != sample:
         sc.update({"sample": sample, "results": results, "updated": iso_now()})
@@ -3444,6 +3445,15 @@ def cmd_reject(args) -> int:
         print("error: --candidate and --reason are required", file=sys.stderr)
         return 2
     fp = target / args.file
+    try:
+        target_res = target.resolve()
+        fp_res = fp.resolve()
+        inside = fp_res == target_res or target_res in fp_res.parents
+    except OSError:
+        inside = False
+    if not inside:
+        print("error: %s is outside the target" % args.file, file=sys.stderr)
+        return 2
     if not fp.is_file():
         print("error: %s does not exist in the target" % args.file, file=sys.stderr)
         return 2
