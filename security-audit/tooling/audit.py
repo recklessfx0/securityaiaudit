@@ -57,6 +57,16 @@ OFFICIAL_REPO = "https://github.com/recklessfx0/securityaiaudit"
 TOOLS_INDEX = "tooling/tools.json"
 LEARNING_FILE = "learning.json"
 LEARNING_MD = "learning.md"
+NEEDS_VALIDATION_MD = "NEEDS-VALIDATION.md"
+SPOT_CHECK_MD = "SPOT-CHECK.md"
+SPOT_CHECK_OTHERS = 3
+SPOT_CHECK_QUESTIONS = [
+    ("guard", "Every guard/middleware cited in the trace or refutation is actually bound to this route/handler "
+              "(not merely present elsewhere in the codebase)."),
+    ("source", "The trace's source is attacker-controlled under the stated preconditions."),
+    ("root-cause", "The fix closes the root cause for every listed location and caller, not only the first one."),
+    ("priority", "The priority and status match the impact and preconditions as written."),
+]
 
 PACK_DIR = Path(__file__).resolve().parent.parent
 PACK_ROOT = PACK_DIR.parent
@@ -1190,7 +1200,162 @@ def component_risk(path: str, files) -> str:
     return min(ranks, key=lambda r: RANK_ORDER.get(r, 9))
 
 
-def render_coverage_md(inv: dict) -> str:
+COVERAGE_JSON = "coverage.json"
+COVERAGE_ID = "security-audit-coverage/1"
+COVERAGE_STATUSES = ["full", "skimmed", "not-reviewed", "out-of-scope"]
+COVERAGE_NEEDS_REASON = ("not-reviewed", "out-of-scope")
+COVERAGE_COLUMNS = ["Path / component", "Entry points", "Risk rank", "Status", "Reason", "Reviewer", "Pass", "Notes"]
+
+
+def normalize_coverage_status(value) -> str:
+    """Map 'not reviewed', 'Not_Reviewed', 'out of scope' … to the canonical token; '' if unknown."""
+    s = re.sub(r"[\s_]+", "-", str(value or "").strip().strip("`").lower())
+    return s if s in COVERAGE_STATUSES else ""
+
+
+def coverage_status_label(status: str) -> str:
+    return str(status or "").replace("-", " ")
+
+
+def coverage_key(path) -> str:
+    """Stable key for a ledger row: no backticks, forward slashes, no trailing slash, case-insensitive."""
+    p = str(path or "").strip().strip("`").strip().replace("\\", "/")
+    if p.startswith("./"):
+        p = p[2:]
+    return p.rstrip("/").lower()
+
+
+def coverage_component(path, kind="component", entry_points="-", risk="medium", notes="", status="not-reviewed") -> dict:
+    return {"path": path, "kind": kind, "entry_points": str(entry_points), "risk": risk,
+            "status": status, "reason": "", "reviewer": "", "pass": "", "notes": notes, "updated": ""}
+
+
+def coverage_rows_from_inventory(inv: dict) -> list:
+    rows = []
+    route_counts = Counter(r["file"] for r in inv["entrypoints"]["routes"])
+    for f in inv["entrypoints"]["files"][:12]:
+        rows.append(coverage_component(f, "entry-point", route_counts.get(f, "-"), risk_rank(f),
+                                       "entry point; review auth/input/output first"))
+    for f in inv.get("root_files", [])[:12]:
+        if "/" in f:
+            continue
+        rows.append(coverage_component(f, "root-file", route_counts.get(f, "-"), risk_rank(f), "root-level file"))
+    for db in inv.get("databases", []) or []:
+        rows.append(coverage_component("database: " + db.get("label", db.get("id", "?")), "database", "-", "critical",
+                                       "schema, migrations, queries, config, caching, security"))
+    for c in inv.get("components", []):
+        if c["files"] < 2:
+            continue
+        rows.append(coverage_component(c["path"] + "/", "component", route_counts.get(c["path"], "-"),
+                                       c.get("risk", risk_rank(c["path"])), "%d files" % c["files"]))
+    out, seen = [], set()
+    for row in sorted(rows, key=lambda r: (RANK_ORDER.get(r["risk"], 9),
+                                           -int(re.sub(r"\D", "", r["entry_points"]) or 0), r["path"])):
+        if coverage_key(row["path"]) in seen:
+            continue
+        seen.add(coverage_key(row["path"]))
+        out.append(row)
+    if not out:
+        out.append(coverage_component("(repository root)", "component", "-", "medium", "no components detected"))
+    return out
+
+
+def build_coverage(inv: dict, existing: dict = None) -> dict:
+    """Fresh ledger from the inventory; rows the auditor already touched in `existing` keep their status."""
+    cov = {"schema": COVERAGE_ID, "target": inv["target"], "mode": inv.get("mode", ""),
+           "generated": inv.get("generated") or iso_now(), "updated": iso_now(),
+           "statuses": list(COVERAGE_STATUSES), "components": coverage_rows_from_inventory(inv)}
+    if existing and isinstance(existing.get("components"), list):
+        cov["generated"] = existing.get("generated") or cov["generated"]
+        old = {coverage_key(c.get("path")): c for c in existing["components"] if isinstance(c, dict)}
+        merged = []
+        for row in cov["components"]:
+            prev = old.pop(coverage_key(row["path"]), None)
+            if prev:
+                for field in ("status", "reason", "reviewer", "pass", "updated"):
+                    if prev.get(field):
+                        row[field] = prev[field]
+                if prev.get("notes") and prev.get("notes") != row["notes"]:
+                    row["notes"] = prev["notes"]
+            merged.append(row)
+        merged += list(old.values())  # rows added by hand / from coverage.md stay
+        cov["components"] = merged
+    return cov
+
+
+def parse_coverage_md(text: str) -> list:
+    """Read the component table of coverage.md (old 5-column or new 8-column layout) into ledger rows."""
+    lines = text.splitlines()
+    header = None
+    rows = []
+    for line in lines:
+        s = line.strip()
+        if header is None:
+            if s.startswith("|") and "path / component" in s.lower():
+                header = [h.strip().lower() for h in s.strip("|").split("|")]
+            continue
+        if not s.startswith("|"):
+            if rows or s:
+                break
+            continue
+        cells = [c.strip() for c in s.strip("|").split("|")]
+        if all(re.fullmatch(r":?-+:?", c or "-") for c in cells):
+            continue
+        rec = dict(zip(header, cells))
+        path = (rec.get("path / component") or "").strip("`").strip()
+        if not path:
+            continue
+        status_cell = next((rec[k] for k in rec if k.startswith("status")), "")
+        row = coverage_component(path, "component", rec.get("entry points", "-") or "-",
+                                 (rec.get("risk rank") or "medium").lower(), "",
+                                 normalize_coverage_status(status_cell) or status_cell)
+        if "reason" in rec:
+            row["reason"] = rec.get("reason", "")
+            row["notes"] = rec.get("notes", "")
+        else:  # old layout: one "Reason / notes" column
+            text_cell = next((rec[k] for k in rec if k.startswith("reason")), "")
+            if row["status"] in COVERAGE_NEEDS_REASON and not _is_generated_note(text_cell):
+                row["reason"] = text_cell
+            else:
+                row["notes"] = text_cell
+        row["reviewer"] = rec.get("reviewer", "")
+        row["pass"] = rec.get("pass", "")
+        for field in ("reason", "reviewer", "pass", "notes", "entry_points"):
+            if row[field] in ("-", "—"):
+                row[field] = "" if field != "entry_points" else "-"
+        rows.append(row)
+    return rows
+
+
+def _is_generated_note(text: str) -> bool:
+    t = (text or "").strip()
+    return (t in ("entry point; review auth/input/output first", "root-level file", "no components detected",
+                  "schema, migrations, queries, config, caching, security")
+            or bool(re.fullmatch(r"\d+ files", t)))
+
+
+def md_cell(value) -> str:
+    s = str(value if value not in (None, "") else "-")
+    return s.replace("|", "\\|").replace("\n", " ")
+
+
+def render_coverage_table(cov: dict) -> list:
+    lines = ["<!-- components:start -->",
+             "| " + " | ".join(COVERAGE_COLUMNS) + " |",
+             "|" + "---|" * len(COVERAGE_COLUMNS)]
+    for c in cov.get("components") or []:
+        if not isinstance(c, dict):
+            continue
+        lines.append("| `%s` | %s | %s | %s | %s | %s | %s | %s |" % (
+            md_cell(c.get("path")), md_cell(c.get("entry_points")), md_cell(c.get("risk")),
+            md_cell(coverage_status_label(c.get("status")) or "MISSING"), md_cell(c.get("reason")),
+            md_cell(c.get("reviewer")), md_cell(c.get("pass")), md_cell(c.get("notes"))))
+    lines.append("<!-- components:end -->")
+    return lines
+
+
+def render_coverage_md(inv: dict, cov: dict = None) -> str:
+    cov = cov or build_coverage(inv)
     lines = []
     lines.append("# Coverage ledger — %s" % Path(inv["target"]).name)
     lines.append("")
@@ -1199,32 +1364,12 @@ def render_coverage_md(inv: dict) -> str:
     lines.append("**Status legend**: `full` (read every line of the component and its callers) · `skimmed` (targeted probes only) · "
                  "`not reviewed` · `out of scope`. Never write \"no vulnerabilities\": write \"none within the reviewed coverage\".")
     lines.append("")
-    lines.append("| Path / component | Entry points | Risk rank | Status | Reason / notes |")
-    lines.append("|---|---|---|---|---|")
-    rows = []
-    route_counts = Counter(r["file"] for r in inv["entrypoints"]["routes"])
-    for f in inv["entrypoints"]["files"][:12]:
-        rows.append((f, str(route_counts.get(f, "-")), risk_rank(f), "not reviewed", "entry point; review auth/input/output first"))
-    for f in inv.get("root_files", [])[:12]:
-        if "/" in f:
-            continue
-        rows.append((f, str(route_counts.get(f, "-")), risk_rank(f), "not reviewed", "root-level file"))
-    for db in inv.get("databases", []) or []:
-        rows.append(("database: " + db.get("label", db.get("id", "?")), "-", "critical",
-                     "not reviewed", "schema, migrations, queries, config, caching, security"))
-    for c in inv.get("components", []):
-        if c["files"] < 2:
-            continue
-        rows.append((c["path"] + "/", str(route_counts.get(c["path"], "-")),
-                     c.get("risk", risk_rank(c["path"])), "not reviewed", "%d files" % c["files"]))
-    seen = set()
-    for row in sorted(rows, key=lambda r: (RANK_ORDER.get(r[2], 9), -int(re.sub(r"\D", "", r[1]) or 0), r[0])):
-        if row[0] in seen:
-            continue
-        seen.add(row[0])
-        lines.append("| `%s` | %s | %s | %s | %s |" % row)
-    if not rows:
-        lines.append("| (repository root) | - | medium | not reviewed | no components detected |")
+    lines.append("The component table is generated from `coverage.json` (the source of truth). Update it with "
+                 "`audit.py coverage <target> --set <path> --status <full|skimmed|not-reviewed|out-of-scope> --reason \"…\"`; "
+                 "hand edits to the table are imported on the next `coverage`/`render`/`finish`. Every `not reviewed` "
+                 "and `out of scope` row needs a reason.")
+    lines.append("")
+    lines += render_coverage_table(cov)
     lines.append("")
     lines.append("## Tool coverage")
     lines.append("")
@@ -1253,6 +1398,139 @@ def render_coverage_md(inv: dict) -> str:
     lines.append("")
     lines.append("An unverified chapter is never reported as pass. Every `not reviewed` row needs a reason before the report is final.")
     return "\n".join(lines) + "\n"
+
+
+def load_coverage(out: Path):
+    data = load_json(out / COVERAGE_JSON, None)
+    return data if isinstance(data, dict) else None
+
+
+def save_coverage(out: Path, cov: dict) -> None:
+    cov["updated"] = iso_now()
+    save_json(out / COVERAGE_JSON, cov)
+
+
+def seed_coverage(out: Path, inv: dict, force: bool = False) -> dict:
+    """coverage.json for init: keep existing statuses, import a hand-edited legacy coverage.md once."""
+    existing = None if force else load_coverage(out)
+    md = out / "coverage.md"
+    if existing is None and not force and md.is_file():
+        imported = parse_coverage_md(read_text(md))
+        if imported:
+            existing = {"components": imported}
+    return build_coverage(inv, existing)
+
+
+def import_coverage_md_edits(out: Path, cov: dict) -> int:
+    """If coverage.md was edited after coverage.json, pull those table edits into the JSON. Returns rows changed."""
+    md, js = out / "coverage.md", out / COVERAGE_JSON
+    if not md.is_file() or not js.is_file() or md.stat().st_mtime <= js.stat().st_mtime + 1:
+        return 0
+    rows = parse_coverage_md(read_text(md))
+    index = {coverage_key(c.get("path")): c for c in cov.get("components") or [] if isinstance(c, dict)}
+    changed = 0
+    for r in rows:
+        cur = index.get(coverage_key(r["path"]))
+        if cur is None:
+            cov.setdefault("components", []).append(r)
+            changed += 1
+            continue
+        diff = False
+        for field in ("status", "reason", "reviewer", "pass", "notes"):
+            if r.get(field, "") != (cur.get(field) or ""):
+                cur[field] = r.get(field, "")
+                diff = True
+        if diff:
+            cur["updated"] = iso_now()
+            changed += 1
+    return changed
+
+
+def sync_coverage_md(out: Path) -> bool:
+    """Regenerate the component table in coverage.md from coverage.json (no-op for legacy reports)."""
+    cov = load_coverage(out)
+    md = out / "coverage.md"
+    if cov is None:
+        return False
+    if import_coverage_md_edits(out, cov):
+        save_coverage(out, cov)
+    if not md.is_file():
+        inv = load_json(out / "inventory.json", None)
+        if not isinstance(inv, dict):
+            return False
+        write_text(md, render_coverage_md(inv, cov))
+        return True
+    text = read_text(md)
+    table = "\n".join(render_coverage_table(cov))
+    if "<!-- components:start -->" in text and "<!-- components:end -->" in text:
+        new = re.sub(r"<!-- components:start -->.*?<!-- components:end -->", lambda _m: table, text, flags=re.S)
+    else:
+        # legacy layout: swap the first "Path / component" table for the generated one
+        lines = text.splitlines()
+        start = next((i for i, l in enumerate(lines) if l.strip().startswith("|") and "path / component" in l.lower()), None)
+        if start is None:
+            return False
+        end = start
+        while end < len(lines) and lines[end].strip().startswith("|"):
+            end += 1
+        new = "\n".join(lines[:start] + table.splitlines() + lines[end:]) + "\n"
+    if new != text:
+        write_text(md, new)
+    # keep coverage.md from looking "newer" than the JSON it was rendered from
+    try:
+        t = (out / COVERAGE_JSON).stat().st_mtime
+        os.utime(md, (t, t))
+    except OSError:
+        pass
+    return True
+
+
+def coverage_counts(out: Path) -> dict:
+    cov = load_coverage(out)
+    if cov is not None:
+        comps = [c for c in cov.get("components") or [] if isinstance(c, dict)]
+        by = Counter(normalize_coverage_status(c.get("status")) or "missing" for c in comps)
+        return {"source": COVERAGE_JSON, "components": len(comps),
+                "reviewed": by["full"] + by["skimmed"], "full": by["full"], "skimmed": by["skimmed"],
+                "not_reviewed": by["not-reviewed"], "out_of_scope": by["out-of-scope"],
+                "missing_status": by["missing"],
+                "unexplained": sum(1 for c in comps if normalize_coverage_status(c.get("status")) in COVERAGE_NEEDS_REASON
+                                   and not str(c.get("reason") or "").strip())}
+    text = read_text(out / "coverage.md") if (out / "coverage.md").is_file() else ""
+    return {"source": "coverage.md" if text else "", "reviewed": len(re.findall(r"\|\s*(full|skimmed)\s*\|", text)),
+            "not_reviewed": len(re.findall(r"\|\s*not reviewed\s*\|", text))}
+
+
+def coverage_problems(cov: dict) -> tuple:
+    """(errors, warnings) for coverage.json. Missing/invalid status is an error; an unexplained gap a warning."""
+    errors, warnings = [], []
+    schema = load_json(PACK_DIR / "templates" / "coverage.schema.json", {})
+    if schema:
+        errors += ["coverage.json " + e.lstrip("$") for e in validate_schema(cov, schema)]
+    comps = cov.get("components")
+    if not isinstance(comps, list):
+        return errors + ["coverage.json: components must be a list"], warnings
+    unexplained, seen = [], Counter()
+    for i, c in enumerate(comps):
+        if not isinstance(c, dict):
+            continue
+        name = c.get("path") or "#%d" % i
+        seen[coverage_key(name)] += 1
+        status = normalize_coverage_status(c.get("status"))
+        if not status:
+            errors.append("coverage.json: component %r has no valid status (%s)" % (name, " | ".join(COVERAGE_STATUSES)))
+        elif status in COVERAGE_NEEDS_REASON and not str(c.get("reason") or "").strip():
+            unexplained.append(name)
+    for key, n in seen.items():
+        if n > 1:
+            warnings.append("coverage.json: component %r is listed %d times" % (key, n))
+    if unexplained:
+        warnings.append("coverage.json: %d not-reviewed/out-of-scope component(s) without a reason: %s%s" % (
+            len(unexplained), ", ".join(unexplained[:8]), " …" if len(unexplained) > 8 else ""))
+    if comps and not any(normalize_coverage_status(c.get("status")) in ("full", "skimmed")
+                         for c in comps if isinstance(c, dict)):
+        warnings.append("coverage.json has no component marked full or skimmed")
+    return errors, warnings
 
 
 def render_coverage_from_scan(out: Path) -> bool:
@@ -1439,8 +1717,11 @@ def cmd_init(args) -> int:
 
     save_json(out / "inventory.json", inv)
     write_text(out / "inventory.md", render_inventory_md(inv))
+    cov = seed_coverage(out, inv, force=args.force)
+    save_coverage(out, cov)
     if not (out / "coverage.md").exists() or args.force:
-        write_text(out / "coverage.md", render_coverage_md(inv))
+        write_text(out / "coverage.md", render_coverage_md(inv, cov))
+    sync_coverage_md(out)
     threat_model = PACK_DIR / "templates" / "threat-model.md"
     if threat_model.is_file() and (not (out / "threat-model.md").exists() or args.force):
         write_text(out / "threat-model.md", read_text(threat_model))
@@ -1477,7 +1758,8 @@ def cmd_init(args) -> int:
     print("Initialised %s" % out)
     print("  findings.json   structured findings (edit this, not REPORT.md)")
     print("  inventory.json  stack/entry-point evidence")
-    print("  coverage.md     coverage ledger (update statuses as you review)")
+    print("  coverage.json   coverage ledger (source of truth; update with `audit.py coverage --set`)")
+    print("  coverage.md     coverage ledger rendered from coverage.json")
     print("  threat-model.md STRIDE skeleton (fill the top 3 assets)")
     print("  raw/            scanner output")
     print("  .audit-state.json")
@@ -2701,6 +2983,9 @@ def check_finding(f: dict, idx: int, target: Path, out: Path) -> tuple:
         warnings.append("%s: 'refutation_attempted' is empty (Pass B is mandatory)" % fid)
     if f.get("status") == "Confirmed" and not str(f.get("poc") or "").strip():
         warnings.append("%s: Confirmed without a PoC or tool evidence" % fid)
+    if f.get("status") in ("Probable", "Possible") and not str(f.get("validation_plan") or "").strip():
+        warnings.append("%s: %s without a validation_plan (the local/staging check that would confirm or disprove it)"
+                        % (fid, f.get("status")))
     if f.get("priority") in ("P0", "P1") and f.get("status") == "Possible":
         warnings.append("%s: P0/P1 with status Possible (inflated severity, or finish the trace)" % fid)
     cvss = f.get("cvss4") or {}
@@ -2817,12 +3102,27 @@ def validate_findings(data: dict, target: Path, out: Path, strict: bool = False)
     for fid, n in ids.items():
         if n > 1:
             errors.append("duplicate finding id %s (%d times)" % (fid, n))
+    e, w = check_rejected(data, findings, target)
+    errors += e
+    warnings += w
+    e, w = check_spot_check(data, findings, meta)
+    errors += e
+    warnings += w
     for key, n in triples.items():
         if n > 1:
             warnings.append("possible duplicate: %d findings share title+location %r" % (n, key))
 
     coverage = out / "coverage.md"
-    if coverage.is_file():
+    cov_json = load_coverage(out)
+    if (out / COVERAGE_JSON).is_file() and cov_json is None:
+        errors.append("coverage.json is not a valid JSON object")
+    if cov_json is not None:
+        e, w = coverage_problems(cov_json)
+        errors += e
+        warnings += w
+        if coverage.is_file() and "fill in after the audit" in read_text(coverage):
+            warnings.append("coverage.md still contains the placeholder reviewed-coverage statement")
+    elif coverage.is_file():
         cov = read_text(coverage)
         reviewed = len(re.findall(r"\|\s*(full|skimmed)\s*\|", cov))
         if reviewed == 0:
@@ -2867,14 +3167,324 @@ def cmd_validate(args) -> int:
             result["findings"], len(result["errors"]), len(result["warnings"])))
         if result["errors"]:
             print("VERDICT: FAIL")
+        elif not result["ok"]:
+            print("VERDICT: FAIL (--strict: %d warning(s) treated as errors)" % len(result["warnings"]))
         else:
-            print("VERDICT: PASS" + (" (warnings treated as errors)" if args.strict else ""))
+            print("VERDICT: PASS" + (" (strict)" if args.strict else ""))
     return 0 if result["ok"] else 1
 
 
 # ---------------------------------------------------------------------------
 # new-finding / render
 # ---------------------------------------------------------------------------
+
+def finding_fingerprint(f: dict) -> str:
+    """Hash of the parts of a finding a spot-check judges; any change means the check must be redone."""
+    keys = ("title", "priority", "status", "locations", "trace", "preconditions", "refutation_attempted",
+            "impact", "fix")
+    blob = json.dumps({k: f.get(k) for k in keys}, sort_keys=True, ensure_ascii=False)
+    return hashlib.sha256(blob.encode("utf-8")).hexdigest()[:16]
+
+
+def spot_check_sample(findings: list, take_all: bool = False) -> list:
+    """All P0/P1, then the next SPOT_CHECK_OTHERS findings by priority (deterministic)."""
+    order = {p: i for i, p in enumerate(PRIORITIES)}
+    fs = sorted((f for f in findings if isinstance(f, dict) and f.get("id")),
+                key=lambda f: (order.get(f.get("priority"), 9), str(f.get("id"))))
+    if take_all:
+        return [f["id"] for f in fs]
+    high = [f["id"] for f in fs if f.get("priority") in ("P0", "P1")]
+    rest = [f["id"] for f in fs if f.get("priority") not in ("P0", "P1")][:SPOT_CHECK_OTHERS]
+    return high + rest
+
+
+def check_spot_check(data: dict, findings: list, meta: dict) -> tuple:
+    errors, warnings = [], []
+    sc = data.get("spot_check")
+    if sc is not None and not isinstance(sc, dict):
+        return ["spot_check must be an object"], warnings
+    sc = sc or {}
+    results = sc.get("results") or {}
+    if not isinstance(results, dict):
+        return ["spot_check.results must be an object"], warnings
+    by_id = {f.get("id"): f for f in findings if isinstance(f, dict)}
+    for fid, r in results.items():
+        if not isinstance(r, dict):
+            errors.append("spot_check.results.%s must be an object" % fid)
+            continue
+        if r.get("result") not in ("pass", "fail"):
+            errors.append("spot_check.results.%s.result must be pass or fail" % fid)
+        if fid not in by_id:
+            warnings.append("spot_check covers %s, which is no longer a finding" % fid)
+        elif r.get("result") == "fail":
+            warnings.append("%s failed the spot-check (%s): fix the finding, then re-check it" % (
+                fid, r.get("note") or "no note"))
+        elif r.get("fingerprint") and r["fingerprint"] != finding_fingerprint(by_id[fid]):
+            warnings.append("%s changed after its spot-check; run `audit.py spotcheck --record %s` again" % (fid, fid))
+    if meta.get("status") != "final" or meta.get("mode") == "triage" or not by_id:
+        return errors, warnings
+    if not sc:
+        warnings.append("meta.status is final but no pre-final spot-check was recorded (audit.py spotcheck)")
+        return errors, warnings
+    missing = [fid for fid in spot_check_sample(list(by_id.values())) if fid not in results]
+    if missing:
+        warnings.append("spot-check is incomplete: no result for %s" % ", ".join(missing))
+    return errors, warnings
+
+
+def render_spot_check_md(data: dict, sample: list) -> str:
+    by_id = {f.get("id"): f for f in (data.get("findings") or []) if isinstance(f, dict)}
+    results = ((data.get("spot_check") or {}).get("results") or {})
+    lines = ["# Pre-final semantic spot-check", ""]
+    lines.append("A fresh context (the verifier or critic in `DELEGATION.md`, or the same agent re-reading the code as "
+                 "someone else's claim) checks what `validate` cannot. Sample: every P0/P1 and the next %d findings "
+                 "by priority. Record each result with `audit.py spotcheck <target> --record F-### --result pass|fail "
+                 "--note \"...\" --reviewer <role>`." % SPOT_CHECK_OTHERS)
+    lines.append("")
+    if not sample:
+        lines.append("No findings to check.")
+        lines.append("")
+        return "\n".join(lines)
+    for fid in sample:
+        f = by_id.get(fid) or {}
+        r = results.get(fid) or {}
+        mark = {"pass": "x", "fail": "!"}.get(r.get("result"), " ")
+        lines.append("## [%s] %s — %s (%s, %s)" % (mark, fid, f.get("title", "?"), f.get("priority", "?"),
+                                                f.get("status", "?")))
+        lines.append("")
+        locs = ", ".join("`%s:%s`" % (l.get("file"), l.get("line", "?"))
+                         for l in (f.get("locations") or []) if isinstance(l, dict))
+        lines.append("- **Locations**: %s" % (locs or "?"))
+        for i, step in enumerate(f.get("trace") or [], 1):
+            lines.append("- Trace %d: %s" % (i, step))
+        lines.append("- **Refutation attempted**: %s" % (f.get("refutation_attempted") or "—"))
+        lines.append("- **Fix**: %s" % (f.get("fix") or "—"))
+        lines.append("")
+        for key, q in SPOT_CHECK_QUESTIONS:
+            lines.append("- [ ] `%s` %s" % (key, q))
+        if r:
+            lines.append("")
+            lines.append("**Result**: %s%s%s" % (r.get("result"), (" — " + r["note"]) if r.get("note") else "",
+                                                 (" (%s, %s)" % (r.get("reviewer") or "?", r.get("date") or "?"))))
+        lines.append("")
+    return "\n".join(lines)
+
+
+def cmd_spotcheck(args) -> int:
+    target = resolve_target(args)
+    out = find_report_dir(target, args.out)
+    findings_path = out / "findings.json"
+    data = load_json(findings_path, None)
+    if not isinstance(data, dict):
+        print("error: %s not found or invalid; run init first" % findings_path, file=sys.stderr)
+        return 2
+    findings = [f for f in (data.get("findings") or []) if isinstance(f, dict)]
+    by_id = {f.get("id"): f for f in findings}
+    sc = data.get("spot_check")
+    if not isinstance(sc, dict):
+        sc = {}
+    results = sc.get("results") if isinstance(sc.get("results"), dict) else {}
+    sample = spot_check_sample(findings, take_all=args.all)
+    sample += [fid for fid in (sc.get("sample") or []) if fid in by_id and fid not in sample]
+    changed = False
+    if args.record:
+        if args.result not in ("pass", "fail"):
+            print("error: --record needs --result pass|fail", file=sys.stderr)
+            return 2
+        if args.result == "fail" and not (args.note or "").strip():
+            print("error: a failed spot-check needs --note (what is wrong)", file=sys.stderr)
+            return 2
+        for fid in args.record:
+            if fid not in by_id:
+                print("error: %s is not a finding" % fid, file=sys.stderr)
+                return 2
+            results[fid] = {"result": args.result, "note": args.note or "", "reviewer": args.reviewer or "",
+                            "date": today(), "fingerprint": finding_fingerprint(by_id[fid])}
+            if fid not in sample:
+                sample.append(fid)
+            print("[spotcheck] %s -> %s%s" % (fid, args.result, (" (" + args.note + ")") if args.note else ""),
+                  file=sys.stderr if args.json else sys.stdout)
+        changed = True
+    if changed or sc.get("sample") != sample:
+        sc.update({"sample": sample, "results": results, "updated": iso_now()})
+        data["spot_check"] = sc
+        save_json(findings_path, data)
+    write_text(out / SPOT_CHECK_MD, render_spot_check_md(data, sample))
+    current = {fid: r for fid, r in results.items() if fid in by_id}
+    stale = [fid for fid, r in current.items() if r.get("fingerprint") != finding_fingerprint(by_id[fid])]
+    todo = [fid for fid in sample if fid not in current or fid in stale]
+    failed = [fid for fid, r in current.items() if r.get("result") == "fail"]
+    summary = {"sample": sample, "done": [f for f in sample if f not in todo], "todo": todo, "stale": stale,
+               "failed": failed, "checklist": str(out / SPOT_CHECK_MD)}
+    if args.json:
+        print(json.dumps(summary, indent=2, ensure_ascii=False))
+        return 0
+    if not args.record:
+        print("Sample (%d): %s" % (len(sample), ", ".join(sample) or "none"))
+        print("Checklist: %s" % (out / SPOT_CHECK_MD))
+    print("spotcheck: %d sampled, %d done, %d to do%s%s" % (
+        len(sample), len(summary["done"]), len(todo),
+        (", stale: " + ", ".join(stale)) if stale else "", (", FAILED: " + ", ".join(failed)) if failed else ""))
+    return 0
+
+
+def next_rejected_id(rejected: list) -> str:
+    nums = [int(m.group(1)) for r in rejected if isinstance(r, dict)
+            for m in [re.fullmatch(r"R-(\d+)", str(r.get("id", "")))] if m]
+    return "R-%03d" % ((max(nums) + 1) if nums else 1)
+
+
+def rejected_at(data: dict, file: str, line) -> list:
+    """Rejected candidates recorded for the same file and (if given) within 3 lines of `line`."""
+    def norm(x):
+        x = str(x or "").replace("\\", "/")
+        return (x[2:] if x.startswith("./") else x).lower()
+    want = norm(file)
+    hits = []
+    for r in data.get("rejected") or []:
+        if not isinstance(r, dict):
+            continue
+        if norm(r.get("file")) != want:
+            continue
+        rl = r.get("line")
+        if isinstance(line, int) and isinstance(rl, int) and abs(rl - line) > 3:
+            continue
+        hits.append(r)
+    return hits
+
+
+def check_rejected(data: dict, findings: list, target: Path) -> tuple:
+    """Rejected candidates are not findings: their problems are warnings (stale refutation), not evidence errors."""
+    errors, warnings = [], []
+    rejected = data.get("rejected")
+    if rejected is None:
+        return errors, warnings
+    if not isinstance(rejected, list):
+        return ["rejected must be a list"], warnings
+    seen = Counter()
+    try:
+        target_res = target.resolve()
+    except OSError:
+        target_res = target
+    for i, r in enumerate(rejected):
+        if not isinstance(r, dict):
+            errors.append("rejected[%d]: expected object" % i)
+            continue
+        rid = r.get("id", "#%d" % i)
+        seen[rid] += 1
+        if not str(r.get("reason") or "").strip():
+            errors.append("%s: rejected candidate without a reason (the refutation is the whole point)" % rid)
+        rel = str(r.get("file") or "")
+        if not rel:
+            continue
+        fp = (target / rel)
+        try:
+            fp_res = fp.resolve()
+            inside = fp_res == target_res or target_res in fp_res.parents
+        except OSError:
+            inside = False
+        if not inside:
+            errors.append("%s: file %r is outside the target" % (rid, rel))
+            continue
+        if not fp.is_file():
+            warnings.append("%s: %s no longer exists; drop the entry or re-check the refutation" % (rid, rel))
+            continue
+        if r.get("snippet"):
+            ok, found = snippet_anchor(fp, r.get("line"), r["snippet"])
+            if not ok:
+                warnings.append("%s: code at %s:%s changed since it was refuted%s; re-check the refutation" % (
+                    rid, rel, r.get("line"), (" (snippet now at line %d)" % found) if found else ""))
+    for rid, n in seen.items():
+        if n > 1:
+            errors.append("duplicate rejected id %s (%d times)" % (rid, n))
+    for f in findings:
+        if not isinstance(f, dict):
+            continue
+        for loc in f.get("locations") or []:
+            if not isinstance(loc, dict):
+                continue
+            for r in rejected_at(data, loc.get("file"), loc.get("line")):
+                if r.get("id") not in str(f.get("refutation_attempted") or ""):
+                    warnings.append("%s and rejected %s cite the same location %s:%s; explain in "
+                                    "refutation_attempted why %s no longer holds, or drop one" % (
+                                        f.get("id"), r.get("id"), loc.get("file"), loc.get("line"), r.get("id")))
+    return errors, warnings
+
+
+def cmd_reject(args) -> int:
+    target = resolve_target(args)
+    out = find_report_dir(target, args.out)
+    findings_path = out / "findings.json"
+    data = load_json(findings_path, None)
+    if not isinstance(data, dict):
+        print("error: %s not found or invalid; run init first" % findings_path, file=sys.stderr)
+        return 2
+    target = resolve_report_target(out, data, target)
+    rejected = data.get("rejected")
+    if rejected is None:
+        rejected = data["rejected"] = []
+    if not isinstance(rejected, list):
+        print("error: findings.json 'rejected' must be a list", file=sys.stderr)
+        return 2
+    if args.list or not args.file:
+        if args.json:
+            print(json.dumps(rejected, indent=2, ensure_ascii=False))
+            return 0
+        if not args.list:
+            print("error: give --file, --candidate and --reason to record a refuted candidate (or --list)",
+                  file=sys.stderr)
+            return 2
+        for r in rejected:
+            if isinstance(r, dict):
+                print("%s  %s:%s  %s  [%s]\n        reason: %s" % (
+                    r.get("id"), r.get("file"), r.get("line", "?"), r.get("candidate"), r.get("rule") or "-",
+                    r.get("reason")))
+        print("rejected: %d candidate(s)" % len(rejected))
+        return 0
+    if not (args.candidate or "").strip() or not (args.reason or "").strip():
+        print("error: --candidate and --reason are required", file=sys.stderr)
+        return 2
+    fp = target / args.file
+    try:
+        target_res = target.resolve()
+        fp_res = fp.resolve()
+        inside = fp_res == target_res or target_res in fp_res.parents
+    except OSError:
+        inside = False
+    if not inside:
+        print("error: %s is outside the target" % args.file, file=sys.stderr)
+        return 2
+    if not fp.is_file():
+        print("error: %s does not exist in the target" % args.file, file=sys.stderr)
+        return 2
+    if args.line is not None:
+        n = count_lines(fp)
+        if n >= 0 and not 1 <= args.line <= n:
+            print("error: %s has %d lines; --line %d is out of range" % (args.file, n, args.line), file=sys.stderr)
+            return 2
+    for r in rejected_at(data, args.file, args.line):
+        if (r.get("rule") or "") == (args.rule or "") and str(r.get("candidate", "")).lower() == args.candidate.lower():
+            print("%s already records this candidate; nothing added" % r.get("id"))
+            return 0
+    entry = {"id": next_rejected_id(rejected), "candidate": args.candidate, "file": args.file}
+    if args.line is not None:
+        entry["line"] = args.line
+        snip = source_line(fp, args.line)
+        if snip:
+            entry["snippet"] = redact_matches(snip.strip())[:200]
+    if args.rule:
+        entry["rule"] = args.rule
+    if args.cwe:
+        entry["cwe"] = args.cwe
+    entry["reason"] = args.reason
+    entry["reviewer"] = args.reviewer or ""
+    entry["date"] = today()
+    rejected.append(entry)
+    save_json(findings_path, data)
+    print("%s recorded as refuted (%s:%s). It stays in findings.json so a resumed audit does not re-raise it."
+          % (entry["id"], entry["file"], entry.get("line", "?")))
+    return 0
+
 
 def next_finding_id(findings: list) -> str:
     nums = []
@@ -2930,6 +3540,8 @@ def cmd_new_finding(args) -> int:
         "regression_test": args.regression_test or "",
         "references": args.reference or [],
     }
+    if args.validation_plan:
+        finding["validation_plan"] = args.validation_plan
     if args.asvs:
         finding["asvs"] = args.asvs
     if args.extra_id:
@@ -2940,6 +3552,10 @@ def cmd_new_finding(args) -> int:
             finding["cvss4"]["score"] = args.cvss_score
     if not isinstance(data.get("findings"), list):
         data["findings"] = []
+    for r in rejected_at(data, args.file, args.line):
+        print("note: %s refuted a candidate here earlier (%s): %s\n      Say in --refutation why that no longer "
+              "holds (mention %s), or drop this finding." % (r.get("id"), r.get("candidate"), r.get("reason"),
+                                                             r.get("id")), file=sys.stderr)
     data["findings"].append(finding)
     if isinstance(data.get("meta"), dict) and data["meta"].get("status") == "final":
         data["meta"]["status"] = "draft"
@@ -3018,6 +3634,11 @@ def render_finding_md(f: dict) -> str:
     lines.append(str(poc))
     lines.append("```")
     lines.append("")
+    if f.get("status") != "Confirmed" or f.get("validation_plan"):
+        lines.append("## Validation plan")
+        lines.append("")
+        lines.append(str(f.get("validation_plan") or "TBD — the local or staging check that would confirm or disprove this."))
+        lines.append("")
     lines.append("## Fix")
     lines.append("")
     lines.append(str(f.get("fix") or "TBD"))
@@ -3186,8 +3807,27 @@ def render_report_md(data: dict, out: Path) -> str:
     lines.append("")
     lines.append("## 8. Coverage & residual risk")
     lines.append("")
-    lines.append("Coverage is tracked in `coverage.md` (every component has a status and a reason).")
+    lines.append("Coverage is tracked in `coverage.json` and rendered to `coverage.md` (every component has a status and a reason).")
     lines.append("")
+    cov = load_coverage(out)
+    if cov is not None:
+        cc = coverage_counts(out)
+        lines.append("| Components | Full | Skimmed | Not reviewed | Out of scope | Gaps without a reason |")
+        lines.append("|---|---|---|---|---|---|")
+        lines.append("| %d | %d | %d | %d | %d | %d |" % (cc["components"], cc["full"], cc["skimmed"],
+                                                       cc["not_reviewed"], cc["out_of_scope"], cc["unexplained"]))
+        gaps = [c for c in cov.get("components") or [] if isinstance(c, dict)
+                and normalize_coverage_status(c.get("status")) in COVERAGE_NEEDS_REASON]
+        if gaps:
+            lines.append("")
+            lines.append("Not reviewed / out of scope (residual risk lives here):")
+            lines.append("")
+            for c in gaps[:25]:
+                lines.append("- `%s` (%s, risk %s): %s" % (c.get("path"), coverage_status_label(c.get("status")),
+                                                         c.get("risk", "?"), c.get("reason") or "**no reason recorded**"))
+            if len(gaps) > 25:
+                lines.append("- … %d more in `coverage.md`" % (len(gaps) - 25))
+        lines.append("")
     lines.append("> No further issues were identified **within the reviewed coverage**; residual risk: %s" %
                  (meta.get("residual_risk") or "<fill in>"))
     lines.append("")
@@ -3231,7 +3871,9 @@ def render_report_md(data: dict, out: Path) -> str:
     lines.append("| `findings.json` | structured source of truth |")
     lines.append("| `findings/F-###.md` | per-finding evidence and fix |")
     lines.append("| `inventory.md` / `inventory.json` | stack and attack surface |")
-    lines.append("| `coverage.md` | reviewed / skimmed / not reviewed ledger and tool table |")
+    lines.append("| `coverage.json` / `coverage.md` | coverage ledger (source of truth / rendered) and tool table |")
+    lines.append("| `%s` | non-Confirmed findings and the check that would confirm or disprove each |" % NEEDS_VALIDATION_MD)
+    lines.append("| `%s` | pre-final semantic spot-check checklist (`audit.py spotcheck`) |" % SPOT_CHECK_MD)
     lines.append("| `threat-model.md` | STRIDE model (standard/deep) |")
     lines.append("| `db-audit.md` / `db-audit.json` | static database candidates (schema, migrations, queries, config, caching) |")
     lines.append("| `%s` / `%s` | known CVEs in dependencies (OSV, CISA KEV, EPSS, EUVD) and upgrade plan |" % (VULN_MD, VULN_JSON))
@@ -3254,6 +3896,41 @@ def render_report_md(data: dict, out: Path) -> str:
             lines.append("- [ ] %s %s — retest the PoC and the regression test" % (f.get("id"), f.get("title")))
     if not any(f.get("priority") in ("P0", "P1") for f in findings):
         lines.append("- [ ] Confirm every finding was either fixed or accepted with an owner.")
+    lines.append("")
+    rejected = [r for r in (data.get("rejected") or []) if isinstance(r, dict)]
+    lines.append("## Appendix C — Refuted candidates (Pass B)")
+    lines.append("")
+    if rejected:
+        lines.append("Candidates that looked like issues but were disproved. Kept so a re-audit does not raise them again; "
+                     "re-check any whose code has changed.")
+        lines.append("")
+        lines.append("| ID | Location | Candidate | Why it is not exploitable |")
+        lines.append("|---|---|---|---|")
+        for r in rejected:
+            lines.append("| %s | `%s:%s` | %s | %s |" % (r.get("id"), md_escape(r.get("file")), r.get("line", "?"),
+                                                    md_escape(r.get("candidate")), md_escape(r.get("reason"))))
+    else:
+        lines.append("None recorded. Record disproved candidates with `audit.py reject` so the refutation work is kept.")
+    lines.append("")
+    sc = data.get("spot_check") if isinstance(data.get("spot_check"), dict) else {}
+    res = sc.get("results") if isinstance(sc.get("results"), dict) else {}
+    lines.append("## Appendix D — Pre-final spot-check")
+    lines.append("")
+    if res:
+        by_id = {f.get("id"): f for f in findings}
+        lines.append("| Finding | Result | Reviewer | Date | Note |")
+        lines.append("|---|---|---|---|---|")
+        for fid in sc.get("sample") or sorted(res):
+            r = res.get(fid)
+            if not isinstance(r, dict):
+                lines.append("| %s | **not checked** | - | - | - |" % fid)
+                continue
+            stale = fid in by_id and r.get("fingerprint") not in (None, finding_fingerprint(by_id[fid]))
+            lines.append("| %s | %s%s | %s | %s | %s |" % (fid, r.get("result"), " (finding changed since)" if stale else "",
+                                                       md_escape(r.get("reviewer") or "-"), r.get("date") or "-",
+                                                       md_escape(r.get("note") or "")))
+    else:
+        lines.append("Not performed yet. Run `audit.py spotcheck` before setting `meta.status` to `final`.")
     lines.append("")
     lines.append("---")
     lines.append("_Generated by `audit.py render` from `findings.json` on %s. Edit the JSON, not this file._" % iso_now())
@@ -3323,6 +4000,43 @@ def render_sarif(data: dict) -> dict:
     }
 
 
+def render_needs_validation_md(data: dict) -> str:
+    findings = [f for f in (data.get("findings") or []) if isinstance(f, dict) and f.get("status") != "Confirmed"]
+    order = {p: i for i, p in enumerate(PRIORITIES)}
+    findings.sort(key=lambda f: (order.get(f.get("priority"), 9), 0 if f.get("status") == "Probable" else 1,
+                                 str(f.get("id"))))
+    lines = ["# Needs validation", ""]
+    lines.append("Findings that are not `Confirmed`, highest priority first. Each one needs a human (or an authorised "
+                 "local/staging check) to confirm or disprove it before anyone acts on it. Generated from "
+                 "`findings.json`; edit `validation_plan` there, not this file.")
+    lines.append("")
+    if not findings:
+        lines.append("Every recorded finding is `Confirmed`; nothing is waiting for validation.")
+        lines.append("")
+        return "\n".join(lines)
+    missing = sum(1 for f in findings if not str(f.get("validation_plan") or "").strip())
+    lines.append("%d finding(s) to validate%s." % (len(findings), (", %d without a plan" % missing) if missing else ""))
+    lines.append("")
+    for f in findings:
+        loc = (f.get("locations") or [{}])[0] if isinstance((f.get("locations") or [{}])[0], dict) else {}
+        lines.append("## [ ] %s — %s" % (f.get("id"), f.get("title")))
+        lines.append("")
+        lines.append("- **Priority / status**: %s / %s (confidence %s)" % (
+            f.get("priority", "?"), f.get("status", "?"), f.get("confidence", "?")))
+        lines.append("- **Location**: `%s:%s`" % (loc.get("file", "?"), loc.get("line", "?")))
+        if f.get("preconditions"):
+            lines.append("- **Preconditions**: %s" % f["preconditions"])
+        lines.append("- **Validation plan**: %s" % (f.get("validation_plan") or
+                                                    "**missing** — add `validation_plan` to %s" % f.get("id")))
+        lines.append("- **Outcome**: _confirmed → set status `Confirmed` and add the PoC · disproved → move it to "
+                     "`rejected` with `audit.py reject`_")
+        lines.append("")
+    lines.append("Dynamic checks need the owner's explicit authorisation, a named environment and a window "
+                 "(`12-dynamic-testing-wstg.md`). Stop at proof; never touch production data.")
+    lines.append("")
+    return "\n".join(lines)
+
+
 def render_all(out: Path, data: dict, write_report: bool = True) -> None:
     meta = data.get("meta") or {}
     findings = [f for f in (data.get("findings") or []) if isinstance(f, dict)]
@@ -3333,6 +4047,7 @@ def render_all(out: Path, data: dict, write_report: bool = True) -> None:
         if f.get("id"):
             write_text(out / "findings" / (str(f["id"]) + ".md"), render_finding_md(f))
     save_json(out / "findings.sarif", render_sarif(data))
+    write_text(out / NEEDS_VALIDATION_MD, render_needs_validation_md(data))
     if write_report:
         write_text(out / "REPORT.md", render_report_md(data, out))
 
@@ -3347,6 +4062,7 @@ def cmd_render(args) -> int:
     if not isinstance(data, dict):
         print("error: %s/findings.json must contain a JSON object" % out, file=sys.stderr)
         return 2
+    sync_coverage_md(out)
     render_all(out, data, write_report=not args.no_report)
     if (out / "coverage.md").is_file():
         render_coverage_from_scan(out)
@@ -3690,9 +4406,7 @@ def build_summary(out: Path, target: Path, data: dict, val: dict) -> dict:
     consent = load_json(out / "raw" / "_consent.json", {}) or {}
     db = load_json(out / "db-audit.json", {}) or {}
     learning = load_learning(out)
-    coverage = read_text(out / "coverage.md") if (out / "coverage.md").is_file() else ""
-    reviewed = len(re.findall(r"\|\s*(full|skimmed)\s*\|", coverage))
-    not_reviewed = len(re.findall(r"\|\s*not reviewed\s*\|", coverage))
+    cov_counts = coverage_counts(out)
     counts = {p: sum(1 for f in (data.get("findings") or []) if isinstance(f, dict) and f.get("priority") == p)
               for p in PRIORITIES}
     return {
@@ -3706,7 +4420,13 @@ def build_summary(out: Path, target: Path, data: dict, val: dict) -> dict:
         "finding_total": sum(counts.values()),
         "validation": {"errors": val.get("errors", []), "warnings": val.get("warnings", []),
                        "verdict": val.get("verdict")},
-        "coverage": {"reviewed": reviewed, "not_reviewed": not_reviewed},
+        "coverage": cov_counts,
+        "rejected": len([r for r in (data.get("rejected") or []) if isinstance(r, dict)]),
+        "needs_validation": sum(1 for f in (data.get("findings") or []) if isinstance(f, dict)
+                                and f.get("status") != "Confirmed"),
+        "spot_check": {k: len(v) if isinstance(v, (list, dict)) else 0 for k, v in (
+            ("sample", (data.get("spot_check") or {}).get("sample") or []),
+            ("results", (data.get("spot_check") or {}).get("results") or {}))},
         "tools": {"approved": consent.get("approved", []), "declined": consent.get("declined", []),
                    "not_installed": consent.get("not_installed", []),
                    "network_allowed": consent.get("network_allowed", False),
@@ -3721,7 +4441,8 @@ def build_summary(out: Path, target: Path, data: dict, val: dict) -> dict:
                                    "issue_url": e.get("issue_url")} for e in learning.get("entries") or []]},
         "report": "REPORT.md",
         "paths": {"report": str(out / "REPORT.md"), "findings": str(out / "findings.json"),
-                  "coverage": str(out / "coverage.md"), "learning": str(out / LEARNING_MD),
+                  "coverage": str(out / "coverage.md"), "coverage_json": str(out / COVERAGE_JSON),
+                  "needs_validation": str(out / NEEDS_VALIDATION_MD), "learning": str(out / LEARNING_MD),
                   "raw": str(out / "raw")},
     }
 
@@ -3746,6 +4467,7 @@ def cmd_finish(args) -> int:
         print("error: %s/findings.json not found or invalid; run init and the audit first" % out, file=sys.stderr)
         return 2
     target = resolve_report_target(out, data, target)
+    sync_coverage_md(out)
     val = validate_findings(data, target, out, strict=False)
     if val["errors"] and not args.force:
         for e in val["errors"]:
@@ -4609,6 +5331,81 @@ def find_callers(target: Path, stem: str, changed: str) -> list:
     return hits
 
 
+def cmd_coverage(args) -> int:
+    target = resolve_target(args)
+    out = find_report_dir(target, args.out)
+    cov = load_coverage(out)
+    if cov is None:
+        inv = load_json(out / "inventory.json", None)
+        if not isinstance(inv, dict):
+            print("error: %s has no coverage.json or inventory.json; run init first" % out, file=sys.stderr)
+            return 2
+        legacy = (out / "coverage.md").is_file()
+        cov = seed_coverage(out, inv)
+        save_coverage(out, cov)
+        print("[coverage] created %s from inventory.json%s" % (
+            COVERAGE_JSON, " and the existing coverage.md" if legacy else ""), file=sys.stderr)
+    elif import_coverage_md_edits(out, cov):
+        print("[coverage] imported newer hand edits from coverage.md", file=sys.stderr)
+    if args.set:
+        status = normalize_coverage_status(args.status) if args.status else ""
+        if args.status and not status:
+            print("error: --status must be one of %s" % ", ".join(COVERAGE_STATUSES), file=sys.stderr)
+            return 2
+        index = {coverage_key(c.get("path")): c for c in cov.get("components") or [] if isinstance(c, dict)}
+        if status in COVERAGE_NEEDS_REASON and not (args.reason or "").strip():
+            if any(not str((index.get(coverage_key(p)) or {}).get("reason") or "").strip() for p in args.set):
+                print("error: status %s needs --reason (why it was not reviewed / is out of scope)" % status,
+                      file=sys.stderr)
+                return 2
+        for path in args.set:
+            row = index.get(coverage_key(path))
+            if row is None:
+                if not status:
+                    print("error: %r is not in the ledger; give --status to add it" % path, file=sys.stderr)
+                    return 2
+                clean = str(path).strip().strip("`").replace("\\", "/")
+                row = coverage_component(clean, "manual", "-", risk_rank(clean), "added by the auditor")
+                cov.setdefault("components", []).append(row)
+                index[coverage_key(path)] = row
+                print("[coverage] added %s" % clean, file=sys.stderr)
+            if status:
+                row["status"] = status
+            for field, value in (("reason", args.reason), ("reviewer", args.reviewer), ("pass", args.pass_),
+                                 ("notes", args.notes)):
+                if value is not None:
+                    row[field] = value
+            row["updated"] = iso_now()
+            print("[coverage] %s -> %s%s" % (row["path"], coverage_status_label(row["status"]),
+                                             (" (" + row["reason"] + ")") if row.get("reason") else ""),
+                  file=sys.stderr)
+    save_coverage(out, cov)
+    sync_coverage_md(out)
+    errors, warnings = coverage_problems(cov)
+    if args.json:
+        print(json.dumps({"coverage": cov, "counts": coverage_counts(out), "errors": errors, "warnings": warnings},
+                         indent=2, ensure_ascii=False))
+        return 1 if errors else 0
+    if not args.set:
+        print("%-44s %-9s %-13s %-12s %s" % ("COMPONENT", "RISK", "STATUS", "REVIEWER", "REASON / NOTES"))
+        for c in cov.get("components") or []:
+            if not isinstance(c, dict):
+                continue
+            print("%-44s %-9s %-13s %-12s %s" % (
+                str(c.get("path"))[:44], c.get("risk", "?"), coverage_status_label(c.get("status")) or "MISSING",
+                (str(c.get("reviewer") or "-") + ("/" + c["pass"] if c.get("pass") else ""))[:12],
+                c.get("reason") or c.get("notes") or ""))
+    cc = coverage_counts(out)
+    print("coverage: %d component(s): %d full, %d skimmed, %d not reviewed, %d out of scope, "
+          "%d gap(s) without a reason" % (cc["components"], cc["full"], cc["skimmed"], cc["not_reviewed"],
+                                           cc["out_of_scope"], cc["unexplained"]))
+    for w in warnings:
+        print("WARN:  " + w)
+    for e in errors:
+        print("ERROR: " + e)
+    return 1 if errors else 0
+
+
 def cmd_status(args) -> int:
     target = resolve_target(args)
     out = find_report_dir(target, args.out)
@@ -4619,7 +5416,6 @@ def cmd_status(args) -> int:
     consent = load_json(out / "raw" / "_consent.json", {}) or {}
     db = load_json(out / "db-audit.json", {}) or {}
     learning = load_learning(out)
-    coverage = read_text(out / "coverage.md") if (out / "coverage.md").is_file() else ""
     if data is None:
         result = {"initialised": False, "out": str(out), "next": "audit.py init %s --mode standard" % target}
         if args.json:
@@ -4635,8 +5431,8 @@ def cmd_status(args) -> int:
     val = validate_findings(data, target, out, strict=False)
     findings = [f for f in (data.get("findings") or []) if isinstance(f, dict)]
     counts = val["counts"]
-    reviewed = len(re.findall(r"\|\s*(full|skimmed)\s*\|", coverage))
-    not_reviewed = len(re.findall(r"\|\s*not reviewed\s*\|", coverage))
+    cov_counts = coverage_counts(out)
+    reviewed, not_reviewed = cov_counts["reviewed"], cov_counts["not_reviewed"]
     tools_ran = [t for t in scan.get("tools", []) if str(t.get("result", "")).startswith("ran")]
     stale = []
     if (out / "findings.json").is_file() and (out / "REPORT.md").is_file():
@@ -4654,8 +5450,23 @@ def cmd_status(args) -> int:
         next_steps.append("show the tool plan (`audit.py scan --plan`), ask the owner, then run --native-only or --run --tools <ids>")
     if inv.get("databases") and not db:
         next_steps.append("run `audit.py db` for database design/migration/query/cache candidates")
+    if cov_counts.get("source") == "coverage.md":
+        next_steps.append("run `audit.py coverage` once to migrate coverage.md into coverage.json")
+    elif cov_counts.get("source") == COVERAGE_JSON and (not reviewed or cov_counts.get("unexplained")):
+        next_steps.append("update the coverage ledger: audit.py coverage --set <path> --status <full|skimmed|"
+                          "not-reviewed|out-of-scope> --reason \"...\" (%d reviewed, %d gap(s) without a reason)" % (
+                              reviewed, cov_counts.get("unexplained", 0)))
     if learning.get("entries"):
         next_steps.append("review learning.md; ask the owner whether to report proposals upstream")
+    no_plan = [f.get("id") for f in findings if f.get("status") in ("Probable", "Possible")
+               and not str(f.get("validation_plan") or "").strip()]
+    if no_plan:
+        next_steps.append("add a validation_plan to %s (shown in %s)" % (", ".join(no_plan[:6]), NEEDS_VALIDATION_MD))
+    sc_res = (data.get("spot_check") or {}).get("results") or {}
+    sc_todo = [fid for fid in spot_check_sample(findings) if fid not in sc_res]
+    if findings and sc_todo and state.get("mode") != "triage":
+        next_steps.append("before final: run the pre-final spot-check (audit.py spotcheck; %d to check: %s)" % (
+            len(sc_todo), ", ".join(sc_todo[:6])))
     if findings:
         next_steps.append("use `audit.py finish` to validate, learn, render and save the final package")
     if not findings:
@@ -4676,7 +5487,8 @@ def cmd_status(args) -> int:
         "findings": len(findings), "counts": counts, "status_counts": val["status_counts"],
         "verdict": val.get("verdict", "PASS" if not val["errors"] else "FAIL"),
         "errors": val["errors"], "warnings": val["warnings"],
-        "coverage": {"reviewed": reviewed, "not_reviewed": not_reviewed},
+        "coverage": cov_counts,
+        "rejected": len([r for r in (data.get("rejected") or []) if isinstance(r, dict)]),
         "tools_ran": len(tools_ran), "scanner_files": scan.get("files", 0),
         "tools": {"approved": consent.get("approved", []), "declined": consent.get("declined", []),
                    "not_installed": consent.get("not_installed", [])},
@@ -4703,6 +5515,8 @@ def cmd_status(args) -> int:
             ", ".join(e.get("label") for e in db.get("engines", [])) or "mixed",
             len(db.get("candidates") or [])))
     print("Learning: %d proposal(s)" % len(learning.get("entries") or []))
+    if data.get("rejected"):
+        print("Refuted candidates: %d (audit.py reject --list)" % len(data.get("rejected") or []))
     if stale:
         print("Stale: " + "; ".join(stale))
     if missing_md:
@@ -4827,7 +5641,30 @@ def build_parser():
     p.add_argument("--reference", action="append", default=[])
     p.add_argument("--cvss-vector", default="")
     p.add_argument("--cvss-score", type=float, default=None)
+    p.add_argument("--validation-plan", default="",
+                   help="the local/staging check that would confirm or disprove it (recommended unless Confirmed)")
     p.set_defaults(func=cmd_new_finding)
+
+    p = sub.add_parser("spotcheck", help="pre-final semantic spot-check: sample findings, record pass/fail")
+    add_common(p)
+    p.add_argument("--record", action="append", default=[], metavar="F-###", help="finding id to record (repeatable)")
+    p.add_argument("--result", default=None, choices=["pass", "fail"])
+    p.add_argument("--note", default="", help="what was checked / what is wrong (required for fail)")
+    p.add_argument("--reviewer", default="", help="verifier | critic | self | name")
+    p.add_argument("--all", action="store_true", help="sample every finding, not only P0/P1 + %d" % SPOT_CHECK_OTHERS)
+    p.set_defaults(func=cmd_spotcheck)
+
+    p = sub.add_parser("reject", help="record a candidate that Pass B disproved, so resumed audits skip it")
+    add_common(p)
+    p.add_argument("--candidate", default="", help="what it looked like, e.g. 'string-built SQL in lookup()'")
+    p.add_argument("--file", default="", help="path relative to target")
+    p.add_argument("--line", type=int, default=None)
+    p.add_argument("--rule", default="", help="sweep/scanner rule that raised it, e.g. dangerous-sink:sql-string-build")
+    p.add_argument("--cwe", action="append", default=[], help="CWE-### the candidate was about (repeatable)")
+    p.add_argument("--reason", default="", help="why it is not exploitable (the refutation)")
+    p.add_argument("--reviewer", default="", help="hunter | verifier | critic | name")
+    p.add_argument("--list", action="store_true", help="list refuted candidates")
+    p.set_defaults(func=cmd_reject)
 
     p = sub.add_parser("validate", help="schema + evidence checks on findings.json")
     add_common(p)
@@ -4865,6 +5702,17 @@ def build_parser():
     p.add_argument("--no-learn", action="store_true", help="do not extract learning proposals")
     p.add_argument("--force", action="store_true", help="render even if validation has errors")
     p.set_defaults(func=cmd_finish)
+
+    p = sub.add_parser("coverage", help="show or update the coverage ledger (coverage.json -> coverage.md)")
+    add_common(p)
+    p.add_argument("--set", action="append", default=[], metavar="PATH",
+                   help="component path to update (repeatable); unknown paths are added when --status is given")
+    p.add_argument("--status", default=None, help="full | skimmed | not-reviewed | out-of-scope")
+    p.add_argument("--reason", default=None, help="why (required for not-reviewed / out-of-scope)")
+    p.add_argument("--reviewer", default=None, help="who reviewed it, e.g. hunter, verifier, critic, a model name")
+    p.add_argument("--pass", dest="pass_", default=None, help="which pass, e.g. A, B, spot-check")
+    p.add_argument("--notes", default=None, help="free-form notes")
+    p.set_defaults(func=cmd_coverage)
 
     p = sub.add_parser("status", help="show progress and the next command")
     add_common(p)

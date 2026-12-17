@@ -18,7 +18,7 @@ sys.dont_write_bytecode = True
 HINT = re.compile(r"\b(SEEDED|TRAP|VULN\w*|NOT vulnerable|CWE-\d+|OWASP|LLM\d\d|injection|IDOR|XSS|SQLi)\b", re.I)
 REQUIRED_TEMPLATES = [
     "report.md", "finding.md", "inventory.md", "threat-model.md", "coverage.md",
-    "findings.schema.json", "findings.example.json",
+    "findings.schema.json", "findings.example.json", "coverage.schema.json",
 ]
 
 
@@ -46,6 +46,10 @@ def main(argv):
     adapter = read(".claude/skills/security-audit/SKILL.md")
     if "security-audit/SKILL.md" not in adapter:
         errors.append(".claude/skills/security-audit/SKILL.md must point to the canonical security-audit/SKILL.md")
+    if not exists("security-audit/DELEGATION.md"):
+        errors.append("security-audit/DELEGATION.md is missing (anti-bias role separation)")
+    elif "DELEGATION.md" not in skill:
+        errors.append("security-audit/SKILL.md must point to DELEGATION.md")
     for f in numbered:
         if f not in skill:
             errors.append(f"module {f} is never named in security-audit/SKILL.md (the agent will not load it)")
@@ -179,6 +183,7 @@ def main(argv):
     schema = example = None
     for rel in ["security-audit/templates/findings.schema.json",
                 "security-audit/templates/findings.example.json",
+                "security-audit/templates/coverage.schema.json",
                 "security-audit/evals/expected.json"]:
         try:
             data = json.loads(read(rel))
