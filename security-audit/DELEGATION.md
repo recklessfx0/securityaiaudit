@@ -44,12 +44,20 @@ refutation attempt. The verifier rebuilds those independently.
    the candidate is **not** exploitable: parameterisation, auto-escaping, casts, allowlists, auth middleware,
    dead code, test-only path, config that disables it. A WAF is not a mitigation.
 3. Verdict:
-   - **Refuted** → do not record a finding. Return one line: location, rule, and the concrete reason
-     (e.g. `src/A.php:42 sql-string-build — $email is validated by FILTER_VALIDATE_EMAIL at :39 and bound at :42`).
-     The orchestrator keeps these so a resumed session does not re-discover them.
+   - **Refuted** → do not record a finding. Record the refutation instead, with the concrete reason:
+     `audit.py reject <target> --candidate "…" --file src/A.php --line 42 --rule sql-string-build
+     --reason "$email is validated by FILTER_VALIDATE_EMAIL at :39 and bound at :42" --reviewer verifier`.
+     It lands in `findings.json` `rejected[]`, so a resumed session does not re-discover it.
    - **Survives** → record it with `audit.py new-finding`, with your own `--trace`, `--refutation` (what you
      tried and why it failed), impact and status (`Possible` / `Probable` / `Confirmed` as defined in `SKILL.md`).
+     Unless it is `Confirmed`, add `--validation-plan`: the check that would settle it (it goes to
+     `NEEDS-VALIDATION.md`).
 4. Never upgrade a status because the hunter was confident. Unverified chain ⇒ `Possible`.
+
+## Resuming
+
+A new session starts with `audit.py status --json` and `audit.py reject --list`. Hunters skip candidates
+already listed there unless `validate` reports that their code changed since the refutation.
 
 ## Coverage Critic protocol
 

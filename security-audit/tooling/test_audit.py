@@ -301,6 +301,64 @@ class UserController {
         self.assertIn("<!-- components:start -->", md)
         self.assertIn("## Tool coverage", md)
 
+    def test_reject_keeps_refuted_candidates_and_flags_stale_ones(self):
+        self.init()
+        ctrl = "app/Http/Controllers/UserController.php"
+        p = self.run_cli("reject", ".", "--candidate", "SQL built from request", "--file", ctrl, expect=2)
+        self.assertIn("required", p.stderr)  # no reason, no record
+        self.run_cli("reject", ".", "--candidate", "x", "--file", ctrl, "--line", "99", "--reason", "y" * 12, expect=2)
+        self.run_cli("reject", ".", "--candidate", "SQL built from request", "--file", ctrl, "--line", "5",
+                     "--rule", "dangerous-sink:sql-string-build", "--cwe", "CWE-89",
+                     "--reason", "id is cast with (int) in middleware", "--reviewer", "verifier")
+        p = self.run_cli("reject", ".", "--candidate", "SQL built from request", "--file", ctrl, "--line", "5",
+                         "--rule", "dangerous-sink:sql-string-build", "--reason", "again")
+        self.assertIn("already records", p.stdout)
+        data = self.load_findings()
+        self.assertEqual(len(data["rejected"]), 1)
+        r = data["rejected"][0]
+        self.assertEqual((r["id"], r["line"], r["reviewer"]), ("R-001", 5, "verifier"))
+        self.assertIn("SELECT", r["snippet"])
+        self.assertIn("R-001", self.run_cli("reject", ".", "--list").stdout)
+        # a finding at the refuted location gets a note and a validate warning unless it explains itself
+        p = self.add_finding()
+        self.assertIn("R-001", p.stderr)
+        w = json.loads(self.run_cli("validate", ".", "--json").stdout)["warnings"]
+        self.assertTrue(any("same location" in x for x in w), w)
+        # the code changed after the refutation -> stale warning
+        src = self.proj / ctrl
+        src.write_text(src.read_text(encoding="utf-8").replace("SELECT * FROM users", "SELECT name FROM users"),
+                       encoding="utf-8")
+        w = json.loads(self.run_cli("validate", ".", "--json", expect=None).stdout)["warnings"]
+        self.assertTrue(any("R-001" in x and "changed since it was refuted" in x for x in w), w)
+        self.run_cli("render", ".")
+        report = (self.proj / "security-audit-report" / "REPORT.md").read_text(encoding="utf-8")
+        self.assertIn("Appendix C — Refuted candidates", report)
+        self.assertIn("id is cast with (int) in middleware", report)
+        self.assertEqual(json.loads(self.run_cli("status", ".", "--json").stdout)["rejected"], 1)
+
+    def test_validation_plan_and_needs_validation_md(self):
+        self.init()
+        self.add_finding()
+        w = json.loads(self.run_cli("validate", ".", "--json").stdout)["warnings"]
+        self.assertTrue(any("F-001: Probable without a validation_plan" in x for x in w), w)
+        self.run_cli("new-finding", ".", "--title", "Hard-coded AWS key", "--priority", "P0", "--status", "Possible",
+                     "--cwe", "CWE-798", "--file", "config/keys.php", "--line", "2",
+                     "--trace", "config/keys.php:2 - literal key", "--refutation", "not a test fixture",
+                     "--impact", "cloud account access", "--fix", "rotate and load from env",
+                     "--validation-plan", "ask the owner to check the key id in IAM (never call AWS with it)")
+        self.run_cli("render", ".")
+        report = self.proj / "security-audit-report"
+        nv = (report / "NEEDS-VALIDATION.md").read_text(encoding="utf-8")
+        self.assertLess(nv.index("F-002"), nv.index("F-001"))  # P0 before P1
+        self.assertIn("check the key id in IAM", nv)
+        self.assertIn("**missing**", nv)  # F-001 has no plan
+        self.assertIn("## Validation plan", (report / "findings" / "F-002.md").read_text(encoding="utf-8"))
+        w = json.loads(self.run_cli("validate", ".", "--json").stdout)["warnings"]
+        self.assertFalse(any("F-002" in x and "validation_plan" in x for x in w), w)
+        self.run_cli("finish", ".")
+        summary = json.loads((report / "summary.json").read_text(encoding="utf-8"))
+        self.assertEqual(summary["needs_validation"], 2)
+
     def test_status_json_has_next_steps(self):
         self.run_cli("status", ".", "--json", expect=0)  # not initialised is still a valid answer
         self.init()

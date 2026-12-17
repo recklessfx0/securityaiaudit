@@ -30,7 +30,8 @@ $AUDIT scan <target> --native-only      # built-in sweeps only (no external tool
 $AUDIT db <target>                      # static database design/migration/query/cache candidates
 $AUDIT deps <target> [--online]         # dependency inventory; with consent known CVEs (OSV + KEV + EPSS)
 $AUDIT coverage <target> --set <path> --status full|skimmed|not-reviewed|out-of-scope [--reason ...]
-$AUDIT new-finding <target> ...         # one finding as soon as it has a trace
+$AUDIT new-finding <target> ...         # one finding as soon as it has a trace (+ --validation-plan)
+$AUDIT reject <target> ...              # a candidate Pass B disproved, with the reason (kept for resumes)
 $AUDIT validate <target>                # schema + file:line evidence + secret redaction + consistency
 $AUDIT finish <target>                  # validate + learn + render + summary.json
 $AUDIT learn <target> --from-report     # improvement proposals; ask before reporting upstream
@@ -79,7 +80,8 @@ line is out of range). Cite the exact line that carries the sink, not the top of
 - **Pass A — DISCOVER**: high recall. Grep sinks, enumerate entry points, run scanners, read risky code fully.
 - **Pass B — REFUTE**: for each candidate, argue it is NOT exploitable: framework auto-escaping/parameterisation, upstream
   validation, auth middleware, type coercion, WAF is NOT a mitigation, dead code, test-only path, config disables it.
-  Keep it only if refutation fails. Record why in the finding ("Refutation attempted: …").
+  Keep it only if refutation fails. Record why in the finding ("Refutation attempted: …"). When refutation
+  succeeds, record that too (`audit.py reject`), so the work survives a resumed session.
   Where the harness allows it, Pass B runs in a fresh context that never saw the discoverer's reasoning
   (`DELEGATION.md`: Hunter → Independent Verifier → Coverage Critic, with a single-agent fallback).
 - **Pass C — CHAIN**: look for combinations (SSRF → cloud metadata; XSS + weak CSP → admin takeover; IDOR + predictable IDs;

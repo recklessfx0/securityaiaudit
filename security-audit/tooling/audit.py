@@ -57,6 +57,7 @@ OFFICIAL_REPO = "https://github.com/recklessfx0/securityaiaudit"
 TOOLS_INDEX = "tooling/tools.json"
 LEARNING_FILE = "learning.json"
 LEARNING_MD = "learning.md"
+NEEDS_VALIDATION_MD = "NEEDS-VALIDATION.md"
 
 PACK_DIR = Path(__file__).resolve().parent.parent
 PACK_ROOT = PACK_DIR.parent
@@ -2973,6 +2974,9 @@ def check_finding(f: dict, idx: int, target: Path, out: Path) -> tuple:
         warnings.append("%s: 'refutation_attempted' is empty (Pass B is mandatory)" % fid)
     if f.get("status") == "Confirmed" and not str(f.get("poc") or "").strip():
         warnings.append("%s: Confirmed without a PoC or tool evidence" % fid)
+    if f.get("status") in ("Probable", "Possible") and not str(f.get("validation_plan") or "").strip():
+        warnings.append("%s: %s without a validation_plan (the local/staging check that would confirm or disprove it)"
+                        % (fid, f.get("status")))
     if f.get("priority") in ("P0", "P1") and f.get("status") == "Possible":
         warnings.append("%s: P0/P1 with status Possible (inflated severity, or finish the trace)" % fid)
     cvss = f.get("cvss4") or {}
@@ -3089,6 +3093,9 @@ def validate_findings(data: dict, target: Path, out: Path, strict: bool = False)
     for fid, n in ids.items():
         if n > 1:
             errors.append("duplicate finding id %s (%d times)" % (fid, n))
+    e, w = check_rejected(data, findings, target)
+    errors += e
+    warnings += w
     for key, n in triples.items():
         if n > 1:
             warnings.append("possible duplicate: %d findings share title+location %r" % (n, key))
@@ -3159,6 +3166,155 @@ def cmd_validate(args) -> int:
 # new-finding / render
 # ---------------------------------------------------------------------------
 
+def next_rejected_id(rejected: list) -> str:
+    nums = [int(m.group(1)) for r in rejected if isinstance(r, dict)
+            for m in [re.fullmatch(r"R-(\d+)", str(r.get("id", "")))] if m]
+    return "R-%03d" % ((max(nums) + 1) if nums else 1)
+
+
+def rejected_at(data: dict, file: str, line) -> list:
+    """Rejected candidates recorded for the same file and (if given) within 3 lines of `line`."""
+    def norm(x):
+        x = str(x or "").replace("\\", "/")
+        return (x[2:] if x.startswith("./") else x).lower()
+    want = norm(file)
+    hits = []
+    for r in data.get("rejected") or []:
+        if not isinstance(r, dict):
+            continue
+        if norm(r.get("file")) != want:
+            continue
+        rl = r.get("line")
+        if isinstance(line, int) and isinstance(rl, int) and abs(rl - line) > 3:
+            continue
+        hits.append(r)
+    return hits
+
+
+def check_rejected(data: dict, findings: list, target: Path) -> tuple:
+    """Rejected candidates are not findings: their problems are warnings (stale refutation), not evidence errors."""
+    errors, warnings = [], []
+    rejected = data.get("rejected")
+    if rejected is None:
+        return errors, warnings
+    if not isinstance(rejected, list):
+        return ["rejected must be a list"], warnings
+    seen = Counter()
+    try:
+        target_res = target.resolve()
+    except OSError:
+        target_res = target
+    for i, r in enumerate(rejected):
+        if not isinstance(r, dict):
+            errors.append("rejected[%d]: expected object" % i)
+            continue
+        rid = r.get("id", "#%d" % i)
+        seen[rid] += 1
+        if not str(r.get("reason") or "").strip():
+            errors.append("%s: rejected candidate without a reason (the refutation is the whole point)" % rid)
+        rel = str(r.get("file") or "")
+        if not rel:
+            continue
+        fp = (target / rel)
+        try:
+            fp_res = fp.resolve()
+            inside = fp_res == target_res or target_res in fp_res.parents
+        except OSError:
+            inside = False
+        if not inside:
+            errors.append("%s: file %r is outside the target" % (rid, rel))
+            continue
+        if not fp.is_file():
+            warnings.append("%s: %s no longer exists; drop the entry or re-check the refutation" % (rid, rel))
+            continue
+        if r.get("snippet"):
+            ok, found = snippet_anchor(fp, r.get("line"), r["snippet"])
+            if not ok:
+                warnings.append("%s: code at %s:%s changed since it was refuted%s; re-check the refutation" % (
+                    rid, rel, r.get("line"), (" (snippet now at line %d)" % found) if found else ""))
+    for rid, n in seen.items():
+        if n > 1:
+            errors.append("duplicate rejected id %s (%d times)" % (rid, n))
+    for f in findings:
+        if not isinstance(f, dict):
+            continue
+        for loc in f.get("locations") or []:
+            if not isinstance(loc, dict):
+                continue
+            for r in rejected_at(data, loc.get("file"), loc.get("line")):
+                if r.get("id") not in str(f.get("refutation_attempted") or ""):
+                    warnings.append("%s and rejected %s cite the same location %s:%s; explain in "
+                                    "refutation_attempted why %s no longer holds, or drop one" % (
+                                        f.get("id"), r.get("id"), loc.get("file"), loc.get("line"), r.get("id")))
+    return errors, warnings
+
+
+def cmd_reject(args) -> int:
+    target = resolve_target(args)
+    out = find_report_dir(target, args.out)
+    findings_path = out / "findings.json"
+    data = load_json(findings_path, None)
+    if not isinstance(data, dict):
+        print("error: %s not found or invalid; run init first" % findings_path, file=sys.stderr)
+        return 2
+    target = resolve_report_target(out, data, target)
+    rejected = data.get("rejected")
+    if rejected is None:
+        rejected = data["rejected"] = []
+    if not isinstance(rejected, list):
+        print("error: findings.json 'rejected' must be a list", file=sys.stderr)
+        return 2
+    if args.list or not args.file:
+        if args.json:
+            print(json.dumps(rejected, indent=2, ensure_ascii=False))
+            return 0
+        if not args.list:
+            print("error: give --file, --candidate and --reason to record a refuted candidate (or --list)",
+                  file=sys.stderr)
+            return 2
+        for r in rejected:
+            if isinstance(r, dict):
+                print("%s  %s:%s  %s  [%s]\n        reason: %s" % (
+                    r.get("id"), r.get("file"), r.get("line", "?"), r.get("candidate"), r.get("rule") or "-",
+                    r.get("reason")))
+        print("rejected: %d candidate(s)" % len(rejected))
+        return 0
+    if not (args.candidate or "").strip() or not (args.reason or "").strip():
+        print("error: --candidate and --reason are required", file=sys.stderr)
+        return 2
+    fp = target / args.file
+    if not fp.is_file():
+        print("error: %s does not exist in the target" % args.file, file=sys.stderr)
+        return 2
+    if args.line is not None:
+        n = count_lines(fp)
+        if n >= 0 and not 1 <= args.line <= n:
+            print("error: %s has %d lines; --line %d is out of range" % (args.file, n, args.line), file=sys.stderr)
+            return 2
+    for r in rejected_at(data, args.file, args.line):
+        if (r.get("rule") or "") == (args.rule or "") and str(r.get("candidate", "")).lower() == args.candidate.lower():
+            print("%s already records this candidate; nothing added" % r.get("id"))
+            return 0
+    entry = {"id": next_rejected_id(rejected), "candidate": args.candidate, "file": args.file}
+    if args.line is not None:
+        entry["line"] = args.line
+        snip = source_line(fp, args.line)
+        if snip:
+            entry["snippet"] = redact_matches(snip.strip())[:200]
+    if args.rule:
+        entry["rule"] = args.rule
+    if args.cwe:
+        entry["cwe"] = args.cwe
+    entry["reason"] = args.reason
+    entry["reviewer"] = args.reviewer or ""
+    entry["date"] = today()
+    rejected.append(entry)
+    save_json(findings_path, data)
+    print("%s recorded as refuted (%s:%s). It stays in findings.json so a resumed audit does not re-raise it."
+          % (entry["id"], entry["file"], entry.get("line", "?")))
+    return 0
+
+
 def next_finding_id(findings: list) -> str:
     nums = []
     for f in findings:
@@ -3213,6 +3369,8 @@ def cmd_new_finding(args) -> int:
         "regression_test": args.regression_test or "",
         "references": args.reference or [],
     }
+    if args.validation_plan:
+        finding["validation_plan"] = args.validation_plan
     if args.asvs:
         finding["asvs"] = args.asvs
     if args.extra_id:
@@ -3223,6 +3381,10 @@ def cmd_new_finding(args) -> int:
             finding["cvss4"]["score"] = args.cvss_score
     if not isinstance(data.get("findings"), list):
         data["findings"] = []
+    for r in rejected_at(data, args.file, args.line):
+        print("note: %s refuted a candidate here earlier (%s): %s\n      Say in --refutation why that no longer "
+              "holds (mention %s), or drop this finding." % (r.get("id"), r.get("candidate"), r.get("reason"),
+                                                             r.get("id")), file=sys.stderr)
     data["findings"].append(finding)
     if isinstance(data.get("meta"), dict) and data["meta"].get("status") == "final":
         data["meta"]["status"] = "draft"
@@ -3301,6 +3463,11 @@ def render_finding_md(f: dict) -> str:
     lines.append(str(poc))
     lines.append("```")
     lines.append("")
+    if f.get("status") != "Confirmed" or f.get("validation_plan"):
+        lines.append("## Validation plan")
+        lines.append("")
+        lines.append(str(f.get("validation_plan") or "TBD — the local or staging check that would confirm or disprove this."))
+        lines.append("")
     lines.append("## Fix")
     lines.append("")
     lines.append(str(f.get("fix") or "TBD"))
@@ -3533,7 +3700,8 @@ def render_report_md(data: dict, out: Path) -> str:
     lines.append("| `findings.json` | structured source of truth |")
     lines.append("| `findings/F-###.md` | per-finding evidence and fix |")
     lines.append("| `inventory.md` / `inventory.json` | stack and attack surface |")
-    lines.append("| `coverage.md` | reviewed / skimmed / not reviewed ledger and tool table |")
+    lines.append("| `coverage.json` / `coverage.md` | coverage ledger (source of truth / rendered) and tool table |")
+    lines.append("| `%s` | non-Confirmed findings and the check that would confirm or disprove each |" % NEEDS_VALIDATION_MD)
     lines.append("| `threat-model.md` | STRIDE model (standard/deep) |")
     lines.append("| `db-audit.md` / `db-audit.json` | static database candidates (schema, migrations, queries, config, caching) |")
     lines.append("| `%s` / `%s` | known CVEs in dependencies (OSV, CISA KEV, EPSS, EUVD) and upgrade plan |" % (VULN_MD, VULN_JSON))
@@ -3556,6 +3724,21 @@ def render_report_md(data: dict, out: Path) -> str:
             lines.append("- [ ] %s %s — retest the PoC and the regression test" % (f.get("id"), f.get("title")))
     if not any(f.get("priority") in ("P0", "P1") for f in findings):
         lines.append("- [ ] Confirm every finding was either fixed or accepted with an owner.")
+    lines.append("")
+    rejected = [r for r in (data.get("rejected") or []) if isinstance(r, dict)]
+    lines.append("## Appendix C — Refuted candidates (Pass B)")
+    lines.append("")
+    if rejected:
+        lines.append("Candidates that looked like issues but were disproved. Kept so a re-audit does not raise them again; "
+                     "re-check any whose code has changed.")
+        lines.append("")
+        lines.append("| ID | Location | Candidate | Why it is not exploitable |")
+        lines.append("|---|---|---|---|")
+        for r in rejected:
+            lines.append("| %s | `%s:%s` | %s | %s |" % (r.get("id"), md_escape(r.get("file")), r.get("line", "?"),
+                                                    md_escape(r.get("candidate")), md_escape(r.get("reason"))))
+    else:
+        lines.append("None recorded. Record disproved candidates with `audit.py reject` so the refutation work is kept.")
     lines.append("")
     lines.append("---")
     lines.append("_Generated by `audit.py render` from `findings.json` on %s. Edit the JSON, not this file._" % iso_now())
@@ -3625,6 +3808,43 @@ def render_sarif(data: dict) -> dict:
     }
 
 
+def render_needs_validation_md(data: dict) -> str:
+    findings = [f for f in (data.get("findings") or []) if isinstance(f, dict) and f.get("status") != "Confirmed"]
+    order = {p: i for i, p in enumerate(PRIORITIES)}
+    findings.sort(key=lambda f: (order.get(f.get("priority"), 9), 0 if f.get("status") == "Probable" else 1,
+                                 str(f.get("id"))))
+    lines = ["# Needs validation", ""]
+    lines.append("Findings that are not `Confirmed`, highest priority first. Each one needs a human (or an authorised "
+                 "local/staging check) to confirm or disprove it before anyone acts on it. Generated from "
+                 "`findings.json`; edit `validation_plan` there, not this file.")
+    lines.append("")
+    if not findings:
+        lines.append("Every recorded finding is `Confirmed`; nothing is waiting for validation.")
+        lines.append("")
+        return "\n".join(lines)
+    missing = sum(1 for f in findings if not str(f.get("validation_plan") or "").strip())
+    lines.append("%d finding(s) to validate%s." % (len(findings), (", %d without a plan" % missing) if missing else ""))
+    lines.append("")
+    for f in findings:
+        loc = (f.get("locations") or [{}])[0] if isinstance((f.get("locations") or [{}])[0], dict) else {}
+        lines.append("## [ ] %s — %s" % (f.get("id"), f.get("title")))
+        lines.append("")
+        lines.append("- **Priority / status**: %s / %s (confidence %s)" % (
+            f.get("priority", "?"), f.get("status", "?"), f.get("confidence", "?")))
+        lines.append("- **Location**: `%s:%s`" % (loc.get("file", "?"), loc.get("line", "?")))
+        if f.get("preconditions"):
+            lines.append("- **Preconditions**: %s" % f["preconditions"])
+        lines.append("- **Validation plan**: %s" % (f.get("validation_plan") or
+                                                    "**missing** — add `validation_plan` to %s" % f.get("id")))
+        lines.append("- **Outcome**: _confirmed → set status `Confirmed` and add the PoC · disproved → move it to "
+                     "`rejected` with `audit.py reject`_")
+        lines.append("")
+    lines.append("Dynamic checks need the owner's explicit authorisation, a named environment and a window "
+                 "(`12-dynamic-testing-wstg.md`). Stop at proof; never touch production data.")
+    lines.append("")
+    return "\n".join(lines)
+
+
 def render_all(out: Path, data: dict, write_report: bool = True) -> None:
     meta = data.get("meta") or {}
     findings = [f for f in (data.get("findings") or []) if isinstance(f, dict)]
@@ -3635,6 +3855,7 @@ def render_all(out: Path, data: dict, write_report: bool = True) -> None:
         if f.get("id"):
             write_text(out / "findings" / (str(f["id"]) + ".md"), render_finding_md(f))
     save_json(out / "findings.sarif", render_sarif(data))
+    write_text(out / NEEDS_VALIDATION_MD, render_needs_validation_md(data))
     if write_report:
         write_text(out / "REPORT.md", render_report_md(data, out))
 
@@ -4008,6 +4229,9 @@ def build_summary(out: Path, target: Path, data: dict, val: dict) -> dict:
         "validation": {"errors": val.get("errors", []), "warnings": val.get("warnings", []),
                        "verdict": val.get("verdict")},
         "coverage": cov_counts,
+        "rejected": len([r for r in (data.get("rejected") or []) if isinstance(r, dict)]),
+        "needs_validation": sum(1 for f in (data.get("findings") or []) if isinstance(f, dict)
+                                and f.get("status") != "Confirmed"),
         "tools": {"approved": consent.get("approved", []), "declined": consent.get("declined", []),
                    "not_installed": consent.get("not_installed", []),
                    "network_allowed": consent.get("network_allowed", False),
@@ -4022,7 +4246,8 @@ def build_summary(out: Path, target: Path, data: dict, val: dict) -> dict:
                                    "issue_url": e.get("issue_url")} for e in learning.get("entries") or []]},
         "report": "REPORT.md",
         "paths": {"report": str(out / "REPORT.md"), "findings": str(out / "findings.json"),
-                  "coverage": str(out / "coverage.md"), "coverage_json": str(out / COVERAGE_JSON), "learning": str(out / LEARNING_MD),
+                  "coverage": str(out / "coverage.md"), "coverage_json": str(out / COVERAGE_JSON),
+                  "needs_validation": str(out / NEEDS_VALIDATION_MD), "learning": str(out / LEARNING_MD),
                   "raw": str(out / "raw")},
     }
 
@@ -5038,6 +5263,10 @@ def cmd_status(args) -> int:
                               reviewed, cov_counts.get("unexplained", 0)))
     if learning.get("entries"):
         next_steps.append("review learning.md; ask the owner whether to report proposals upstream")
+    no_plan = [f.get("id") for f in findings if f.get("status") in ("Probable", "Possible")
+               and not str(f.get("validation_plan") or "").strip()]
+    if no_plan:
+        next_steps.append("add a validation_plan to %s (shown in %s)" % (", ".join(no_plan[:6]), NEEDS_VALIDATION_MD))
     if findings:
         next_steps.append("use `audit.py finish` to validate, learn, render and save the final package")
     if not findings:
@@ -5059,6 +5288,7 @@ def cmd_status(args) -> int:
         "verdict": val.get("verdict", "PASS" if not val["errors"] else "FAIL"),
         "errors": val["errors"], "warnings": val["warnings"],
         "coverage": cov_counts,
+        "rejected": len([r for r in (data.get("rejected") or []) if isinstance(r, dict)]),
         "tools_ran": len(tools_ran), "scanner_files": scan.get("files", 0),
         "tools": {"approved": consent.get("approved", []), "declined": consent.get("declined", []),
                    "not_installed": consent.get("not_installed", [])},
@@ -5085,6 +5315,8 @@ def cmd_status(args) -> int:
             ", ".join(e.get("label") for e in db.get("engines", [])) or "mixed",
             len(db.get("candidates") or [])))
     print("Learning: %d proposal(s)" % len(learning.get("entries") or []))
+    if data.get("rejected"):
+        print("Refuted candidates: %d (audit.py reject --list)" % len(data.get("rejected") or []))
     if stale:
         print("Stale: " + "; ".join(stale))
     if missing_md:
@@ -5209,7 +5441,21 @@ def build_parser():
     p.add_argument("--reference", action="append", default=[])
     p.add_argument("--cvss-vector", default="")
     p.add_argument("--cvss-score", type=float, default=None)
+    p.add_argument("--validation-plan", default="",
+                   help="the local/staging check that would confirm or disprove it (recommended unless Confirmed)")
     p.set_defaults(func=cmd_new_finding)
+
+    p = sub.add_parser("reject", help="record a candidate that Pass B disproved, so resumed audits skip it")
+    add_common(p)
+    p.add_argument("--candidate", default="", help="what it looked like, e.g. 'string-built SQL in lookup()'")
+    p.add_argument("--file", default="", help="path relative to target")
+    p.add_argument("--line", type=int, default=None)
+    p.add_argument("--rule", default="", help="sweep/scanner rule that raised it, e.g. dangerous-sink:sql-string-build")
+    p.add_argument("--cwe", action="append", default=[], help="CWE-### the candidate was about (repeatable)")
+    p.add_argument("--reason", default="", help="why it is not exploitable (the refutation)")
+    p.add_argument("--reviewer", default="", help="hunter | verifier | critic | name")
+    p.add_argument("--list", action="store_true", help="list refuted candidates")
+    p.set_defaults(func=cmd_reject)
 
     p = sub.add_parser("validate", help="schema + evidence checks on findings.json")
     add_common(p)

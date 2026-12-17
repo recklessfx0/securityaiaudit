@@ -257,7 +257,11 @@ $AUDIT new-finding . --title "SQL injection in account lookup" --priority P1 --s
   --trace "src/AccountController.php:38 - \$_GET[email] enters" \
   --trace "src/AccountController.php:42 - interpolated into SELECT" \
   --refutation "no prepare(), no cast, no middleware filter" \
-  --impact "read or modify any account" --fix "use a bound parameter"
+  --impact "read or modify any account" --fix "use a bound parameter" \
+  --validation-plan "on staging: confirm the quote breaks the query"
+# ...and keep the refuted ones, so a resumed audit does not raise them again:
+$AUDIT reject . --candidate "string-built SQL in export()" --file src/ReportController.php --line 31 \
+  --reason "sort column allowlisted at :27; values bound at :33"
 
 $AUDIT validate .                    # evidence gate
 $AUDIT finish .                      # REPORT.md, findings.sarif, summary.json, learning.md
@@ -466,6 +470,7 @@ security-audit-report/            # git-ignored by the installer; may contain se
 ├── REPORT.md                     # human report: scope, consent, findings, coverage, standards
 ├── findings.json                 # source of truth (schema: templates/findings.schema.json)
 ├── findings/F-001.md             # per-finding evidence, trace, refutation, CVSS v4, fix
+├── NEEDS-VALIDATION.md           # non-Confirmed findings + the check that would confirm/disprove each
 ├── findings.sarif                # SARIF 2.1.0 for GitHub code scanning and IDE viewers
 ├── summary.json                  # machine-readable counts, tools, coverage, dependencies
 ├── coverage.json                 # coverage ledger, source of truth (schema: templates/coverage.schema.json)

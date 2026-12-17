@@ -149,8 +149,22 @@ $AUDIT new-finding <target> \
   --trace "line 42: interpolated into SELECT" \
   --refutation "checked prepare(), casts and middleware; none apply" \
   --impact "read/modify any account" --fix "use a bound parameter" \
-  --poc "static analysis only"
+  --poc "static analysis only" \
+  --validation-plan "on staging: send a single quote in email and confirm a SQL error or changed rows"
 ```
+
+Record each candidate that Pass B **disproves**, too. It is not a finding, but the refutation is kept in
+`findings.json` (`rejected[]`) so a resumed or follow-up audit does not spend tokens re-discovering it:
+
+```bash
+$AUDIT reject <target> --candidate "string-built SQL in export()" \
+  --file src/ReportController.php --line 31 --rule dangerous-sink:sql-string-build \
+  --reason "sort column checked against a hard-coded allowlist at :27; values bound at :33" --reviewer verifier
+$AUDIT reject <target> --list      # read this first when resuming, before re-triaging raw/grep-*.txt
+```
+
+`new-finding` warns when a location was refuted before; `validate` warns when refuted code has changed
+since (re-check the refutation).
 
 Rules that keep recall high and false positives low:
 - One finding per **root cause**; list every instance under `locations`/`trace`.
@@ -161,6 +175,8 @@ Rules that keep recall high and false positives low:
 - Chains (SSRF → metadata; XSS + weak CSP → admin takeover; IDOR + predictable IDs; upload + traversal;
   info leak + weak reset) often raise severity — record the chain in `impact`.
 - Pass B is mandatory. If `refutation_attempted` is empty, the finding is not finished.
+- Every `Probable`/`Possible` finding gets a `--validation-plan`: the exact local or staging check that
+  would confirm or disprove it. They are collected in `NEEDS-VALIDATION.md` for the human reviewer.
 
 ## Step 4 — Validate, finish, hand off
 
@@ -186,6 +202,7 @@ Put narrative in `findings.json` `meta` (`executive_summary`, `positive_observat
 - `findings/F-###.md` — per-finding evidence and fix;
 - `summary.json` — machine-readable counts, tools/consent, coverage, learning;
 - `coverage.md` — re-rendered from `coverage.json`;
+- `NEEDS-VALIDATION.md` — non-`Confirmed` findings, highest priority first, with their validation plans;
 - `findings.sarif` — SARIF 2.1.0 (upload with `github/codeql-action/upload-sarif`, or open in an IDE viewer);
 - `learning.md` / `learning.json` — improvement proposals and upstream issue drafts;
 - `learning/drafts/` — draft language/framework modules for unknown stacks.
@@ -246,7 +263,8 @@ $AUDIT learn <target> --report --yes      # only after explicit owner approval
 
 - Never paste whole files into the report; cite `file:line` and 5–10 lines of evidence.
 - For a large repo, audit one component per turn, record findings, update `coverage.md`, then continue.
-  A later session can resume from `findings.json`, `inventory.md`, `coverage.md` and `.audit-state.json`.
+  A later session can resume from `findings.json` (including `rejected[]`), `inventory.md`, `coverage.json`
+  and `.audit-state.json`.
 - `audit.py status --json` is the machine-readable resume point; run it first in a new session.
 - Dynamic testing: only after the user names the URL/environment and window; respect rate limits; stop at
   proof; never exfiltrate, persist, brute-force real accounts or run DoS/load tests.

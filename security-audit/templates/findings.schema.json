@@ -77,8 +77,29 @@
           "poc": {"type": "string"},
           "fix": {"type": "string"},
           "regression_test": {"type": "string"},
+          "validation_plan": {"type": "string", "description": "Recommended for Probable/Possible: the exact local or staging check that would confirm or disprove the issue. Listed in NEEDS-VALIDATION.md."},
           "references": {"type": "array", "items": {"type": "string"}},
           "tags": {"type": "array", "items": {"type": "string"}}
+        }
+      }
+    },
+    "rejected": {
+      "type": "array",
+      "description": "Candidates that Pass B disproved (`audit.py reject`). Not findings: kept so resumed or follow-up audits do not re-raise them. `validate` warns when the cited code changed since the refutation.",
+      "items": {
+        "type": "object",
+        "required": ["id", "candidate", "file", "reason"],
+        "properties": {
+          "id": {"type": "string", "pattern": "^R-[0-9]{3,}$"},
+          "candidate": {"type": "string", "minLength": 3},
+          "file": {"type": "string", "minLength": 1},
+          "line": {"type": "integer", "minimum": 1},
+          "snippet": {"type": "string", "maxLength": 400},
+          "rule": {"type": "string"},
+          "cwe": {"type": "array", "items": {"type": "string", "pattern": "^CWE-[0-9]+$"}},
+          "reason": {"type": "string", "minLength": 10},
+          "reviewer": {"type": "string"},
+          "date": {"type": "string"}
         }
       }
     }
