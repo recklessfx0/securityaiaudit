@@ -1,4 +1,4 @@
-# Security AI Audit — AI Security Audit Pack for Claude Code, Cursor, Codex & Gemini CLI
+# Security AI Audit Skill — AI Security Audit Pack for Claude Code, Cursor, Codex & Gemini CLI
 
 **Turn your AI coding agent into a disciplined application security reviewer.** Security AI Audit is an
 open-source, evidence-first security audit pack for LLM coding agents. It covers OWASP Top 10:2025, ASVS 5.0,
