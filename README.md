@@ -252,6 +252,9 @@ $AUDIT scan . --native-only          # built-in sweeps, no external tools
 # after the owner approves: --run --tools semgrep,gitleaks [--tool-timeout semgrep=900] [--no-cache]
 $AUDIT deps .                        # dependency inventory (offline)
 $AUDIT db .                          # database candidates (if databases are detected)
+$AUDIT scan . --plan                 # optional tools + playbook hints: what to check next, and why
+# only for a URL the owner authorised: read-only TLS/HSTS/CSP/CORS/cookie check, no payloads
+$AUDIT probe . --authorized-url https://staging.example.com/ --yes --authorized-by "owner"
 $AUDIT coverage . --set app/ --status full   # coverage ledger: coverage.json -> coverage.md
 
 # Read raw/*.txt: these are hypotheses. Trace and refute each one, then record survivors:

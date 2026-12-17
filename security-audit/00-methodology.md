@@ -29,6 +29,7 @@ $AUDIT scan <target> --plan             # propose external tools; ask the owner 
 $AUDIT scan <target> --native-only      # built-in sweeps only (no external tools)
 $AUDIT db <target>                      # static database design/migration/query/cache candidates
 $AUDIT deps <target> [--online]         # dependency inventory; with consent known CVEs (OSV + KEV + EPSS)
+$AUDIT probe <target> --authorized-url URL --yes   # owner-authorised, read-only TLS + header check (no payloads)
 $AUDIT coverage <target> --set <path> --status full|skimmed|not-reviewed|out-of-scope [--reason ...]
 $AUDIT new-finding <target> ...         # one finding as soon as it has a trace (+ --validation-plan)
 $AUDIT reject <target> ...              # a candidate Pass B disproved, with the reason (kept for resumes)
