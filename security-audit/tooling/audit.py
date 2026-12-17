@@ -1543,9 +1543,15 @@ def render_coverage_from_scan(out: Path) -> bool:
         return False
     rows = ["<!-- tools:start -->", "| Tool | Result | Version | Raw output | Notes |", "|---|---|---|---|---|"]
     for t in scan.get("tools", []):
+        cls = t.get("class", "")
+        note = t.get("note", "")
+        if cls in ("timeout", "missing-config", "nonzero-exit", "error"):
+            note = ("**coverage gap (%s)**; " % cls) + note
+        elif t.get("cache") == "hit":
+            note = "cache hit (same tool version, files and command); " + note
         rows.append("| %s | %s | %s | `%s` | %s |" % (
             t.get("tool", "?"), t.get("result", "?"), t.get("version", "-"),
-            t.get("output", "-"), t.get("note", "")))
+            t.get("output", "-"), note.strip().rstrip(";")))
     if not scan.get("tools"):
         rows.append("| (none installed) | skipped | - | - | built-in regex sweeps still ran |")
     rows.append("<!-- tools:end -->")
@@ -1930,8 +1936,117 @@ def probe_version(cmd) -> str:
         return "-"
 
 
-def run_tool(spec: dict, target: Path, raw: Path, timeout: int) -> dict:
-    result = {"tool": spec["name"], "result": "skipped", "version": "-", "output": spec["out"], "note": spec["note"]}
+TOOL_CLASSES = ("ok", "findings", "cached", "timeout", "missing-config", "nonzero-exit", "not-installed",
+                "skipped", "error")
+TOOL_RAN_CLASSES = ("ok", "findings", "cached")
+MISSING_CONFIG = re.compile(
+    r"(no such file or directory:?\s*\S*\.(?:ya?ml|toml|json|ini|cfg|conf)\b"
+    r"|config(?:uration)?(?: file)? (?:was )?not found|(?:cannot|could not|unable to) (?:find|load|read|open) "
+    r"(?:the |a |any )?(?:\S+ )?config|missing (?:required )?(?:\S+ )?config|no (?:\S+ )?config(?:uration)? (?:file )?"
+    r"(?:was )?found|please (?:create|provide|specify) (?:a |an )?(?:\S+ )?config|not a git repository"
+    r"|go\.mod file not found|no (?:lock ?file|lockfile|manifest)s? (?:was )?found|could not find (?:a )?(?:lock ?file|lockfile|manifest))",
+    re.I)
+
+
+def _popen_group_kwargs() -> dict:
+    """Start the tool in its own process group so a timeout can stop everything it spawned."""
+    if os.name == "nt":
+        return {"creationflags": getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)}
+    return {"start_new_session": True}
+
+
+def kill_process_tree(proc) -> None:
+    """Terminate a tool and its children: killpg on POSIX, taskkill /T on Windows, then kill() as a fallback."""
+    try:
+        if os.name == "nt":
+            try:
+                subprocess.run(["taskkill", "/F", "/T", "/PID", str(proc.pid)], capture_output=True, timeout=20)
+            except (OSError, subprocess.SubprocessError):
+                pass
+        else:
+            import signal
+            for sig, wait in ((signal.SIGTERM, 5), (signal.SIGKILL, 5)):
+                try:
+                    os.killpg(proc.pid, sig)
+                except OSError:
+                    break
+                try:
+                    proc.wait(timeout=wait)
+                    break
+                except subprocess.TimeoutExpired:
+                    continue
+    finally:
+        try:
+            if proc.poll() is None:
+                proc.kill()
+            proc.wait(timeout=10)
+        except (OSError, subprocess.SubprocessError):
+            pass
+
+
+def run_bounded(cmd, cwd: str, stdout, stderr, timeout: int):
+    """(returncode, timed_out). A timeout kills the whole process tree; output already written is kept."""
+    proc = subprocess.Popen(cmd, cwd=cwd, stdout=stdout, stderr=stderr, stdin=subprocess.DEVNULL,
+                            **_popen_group_kwargs())
+    try:
+        return proc.wait(timeout=timeout), False
+    except subprocess.TimeoutExpired:
+        kill_process_tree(proc)
+        return None, True
+
+
+def _output_has_results(path: Path) -> bool:
+    try:
+        if not path.is_file() or path.stat().st_size == 0:
+            return False
+    except OSError:
+        return False
+    if path.suffix.lower() not in (".json", ".sarif"):
+        return True
+    text = read_text(path, limit=20_000_000).strip()
+    if not text:
+        return False
+    try:
+        json.loads(text)
+        return True
+    except ValueError:
+        try:  # JSON lines (trufflehog and friends)
+            json.loads(text.splitlines()[0])
+            return True
+        except (ValueError, IndexError):
+            return False
+
+
+def classify_tool_run(outfile: Path, console: Path, returncode, timed_out: bool) -> str:
+    if timed_out:
+        return "timeout"
+    if returncode == 0:
+        return "ok"
+    if _output_has_results(outfile):
+        return "findings"  # most scanners exit non-zero when they report something
+    log = read_text(console, limit=200_000) if console.is_file() else ""
+    if MISSING_CONFIG.search(log):
+        return "missing-config"
+    return "nonzero-exit"
+
+
+def tool_result_text(cls: str, row: dict) -> str:
+    if cls == "ok":
+        return "ran"
+    if cls == "findings":
+        return "ran (non-zero exit with output: findings)"
+    if cls == "timeout":
+        return "failed: timeout after %ss%s" % (row.get("timeout_s"), " (partial output kept)" if row.get("partial") else "")
+    if cls == "missing-config":
+        return "failed: missing config (exit %s; see %s)" % (row.get("exit_code"), row.get("console"))
+    if cls == "nonzero-exit":
+        return "failed: exit %s without usable output (see %s)" % (row.get("exit_code"), row.get("console"))
+    return row.get("result", cls)
+
+
+def run_tool(spec: dict, target: Path, raw: Path, timeout: int, version: str = None) -> dict:
+    result = {"tool": spec["name"], "result": "skipped", "class": "skipped", "version": "-", "output": spec["out"],
+              "note": spec["note"]}
     if spec.get("network") and spec.get("offline"):
         result["result"] = "skipped: needs network"
         return result
@@ -1940,27 +2055,142 @@ def run_tool(spec: dict, target: Path, raw: Path, timeout: int) -> dict:
         return result
     exe = spec["cmd"][0]
     if not (which(exe) or Path(exe).is_file()):
-        result["result"] = "skipped: not installed"
+        result["result"], result["class"] = "skipped: not installed", "not-installed"
         return result
-    result["version"] = probe_version(spec["version_cmd"])
+    result["version"] = version if version is not None else probe_version(spec["version_cmd"])
     outfile = raw / spec["out"]
     outfile.parent.mkdir(parents=True, exist_ok=True)
     console = raw / (re.sub(r"\W+", "_", spec["name"]) + ".console.log")
+    result["console"] = console.name
+    result["timeout_s"] = timeout
+    started = time.time()
     try:
         with open(console, "w", encoding="utf-8", errors="ignore") as cerr:
             if spec.get("stdout_out", True):
                 with open(outfile, "w", encoding="utf-8", errors="ignore") as cout:
-                    p = subprocess.run(spec["cmd"], cwd=str(target), stdout=cout, stderr=cerr, timeout=timeout)
+                    rc, timed_out = run_bounded(spec["cmd"], str(target), cout, cerr, timeout)
             else:
-                p = subprocess.run(spec["cmd"], cwd=str(target), stdout=cerr, stderr=cerr, timeout=timeout)
-        result["result"] = "ran" if p.returncode == 0 else "ran (non-zero exit: findings or error)"
-    except subprocess.TimeoutExpired:
-        result["result"] = "timeout after %ds" % timeout
+                rc, timed_out = run_bounded(spec["cmd"], str(target), cerr, cerr, timeout)
+        result["exit_code"] = rc
+        cls = classify_tool_run(outfile, console, rc, timed_out)
+        if cls == "timeout":
+            result["partial"] = _output_has_results(outfile) or (console.is_file() and console.stat().st_size > 0)
+        result["class"] = cls
+        result["result"] = tool_result_text(cls, result)
     except OSError as exc:
-        result["result"] = "error: %s" % exc
+        result["class"], result["result"] = "error", "failed: error: %s" % exc
+    result["duration_s"] = round(time.time() - started, 1)
     if spec["name"] == "trufflehog" and outfile.is_file() and outfile.stat().st_size:
         redact_trufflehog(outfile)
+    for path in (outfile, console):  # redact now: cached copies and partial output must never hold secrets
+        redact_raw_file(path)
     return result
+
+
+# --- content-hash cache for consented scanners (raw/_cache.json + raw/_cache/<key>/) -------------
+CACHE_INDEX = "_cache.json"
+CACHE_DIR = "_cache"
+CACHE_KEEP_PER_TOOL = 5
+
+
+def target_fingerprint(target: Path) -> str:
+    """SHA-256 over every file a scanner could read (paths + contents) plus git HEAD; excludes reports and the pack."""
+    import stat
+    h = hashlib.sha256()
+    skip = skip_dirs_for(target)
+    excluded = {e.strip("/").lower() for e in self_exclusions(target)}
+    files = []
+    for dirpath, dirnames, names in os.walk(target):
+        rel_dir = os.path.relpath(dirpath, target).replace("\\", "/")
+        rel_dir = "" if rel_dir == "." else rel_dir
+        dirnames[:] = sorted(d for d in dirnames if d not in skip and
+                             ((rel_dir + "/" + d) if rel_dir else d).lower() not in excluded)
+        for n in names:
+            files.append(((rel_dir + "/" + n) if rel_dir else n, os.path.join(dirpath, n)))
+    for rel, full in sorted(files):
+        h.update(rel.encode("utf-8", "surrogateescape") + b"\0")
+        try:
+            if os.path.islink(full):
+                h.update(b"link:" + os.readlink(full).encode("utf-8", "surrogateescape"))
+            else:
+                st = os.stat(full)
+                if not stat.S_ISREG(st.st_mode):
+                    h.update(b"<non-regular>")
+                elif st.st_size > 20_000_000:
+                    h.update(("large:%d:%d" % (st.st_size, st.st_mtime_ns)).encode("utf-8"))
+                else:
+                    with open(full, "rb") as fh:
+                        for chunk in iter(lambda: fh.read(1 << 20), b""):
+                            h.update(chunk)
+        except OSError:
+            h.update(b"<unreadable>")
+        h.update(b"\0")
+    gi = git_info(target)
+    h.update(("git:" + str(gi.get("commit") or "")).encode("utf-8"))
+    return h.hexdigest()
+
+
+def tool_cache_key(spec: dict, version: str, files_sha256: str, target: Path, raw: Path) -> str:
+    argv = [str(a).replace(str(raw), "<raw>").replace(str(target), "<target>") for a in spec["cmd"]]
+    blob = json.dumps([spec["name"], version, files_sha256, argv], ensure_ascii=False)
+    return hashlib.sha256(blob.encode("utf-8")).hexdigest()
+
+
+def _cache_age_hours(stored: str) -> float:
+    try:
+        return (datetime.now(timezone.utc) - datetime.fromisoformat(stored)).total_seconds() / 3600.0
+    except (TypeError, ValueError):
+        return float("inf")
+
+
+def run_tool_cached(spec: dict, target: Path, raw: Path, timeout: int, cache: dict = None) -> dict:
+    """run_tool, but replay a fresh cached result for the same tool/version/files/command."""
+    if not cache:
+        return run_tool(spec, target, raw, timeout)
+    exe = spec["cmd"][0]
+    if (spec.get("network") and spec.get("offline")) or not (which(exe) or Path(exe).is_file()):
+        return run_tool(spec, target, raw, timeout)
+    version = probe_version(spec["version_cmd"])
+    key = tool_cache_key(spec, version, cache["files_sha256"], target, raw)
+    index_path = raw / CACHE_INDEX
+    index = load_json(index_path, {}) or {}
+    entries = index.get("entries") if isinstance(index.get("entries"), dict) else {}
+    entry = entries.get(key)
+    slot = raw / CACHE_DIR / key[:24]
+    console_name = re.sub(r"\W+", "_", spec["name"]) + ".console.log"
+    if (isinstance(entry, dict) and _cache_age_hours(entry.get("stored")) <= cache.get("max_age_h", 24)
+            and (slot / spec["out"]).is_file()):
+        shutil.copy2(slot / spec["out"], raw / spec["out"])
+        if (slot / console_name).is_file():
+            shutil.copy2(slot / console_name, raw / console_name)
+        row = {"tool": spec["name"], "class": "cached", "version": version, "output": spec["out"],
+               "note": spec["note"], "exit_code": entry.get("exit_code"), "cache": "hit",
+               "cache_key": key[:16], "cached_class": entry.get("class"), "stored": entry.get("stored")}
+        row["result"] = "ran (cached %s result from %s)" % (entry.get("class"), str(entry.get("stored"))[:16])
+        return row
+    row = run_tool(spec, target, raw, timeout, version=version)
+    row["cache"] = "miss"
+    if row.get("class") in ("ok", "findings") and (raw / spec["out"]).is_file():
+        slot.mkdir(parents=True, exist_ok=True)
+        protect_dir(raw / CACHE_DIR)
+        shutil.copy2(raw / spec["out"], slot / spec["out"])
+        if (raw / console_name).is_file():
+            shutil.copy2(raw / console_name, slot / console_name)
+        entries[key] = {"tool": spec["name"], "tool_version": version, "target_files_sha256": cache["files_sha256"],
+                        "class": row["class"], "exit_code": row.get("exit_code"), "output": spec["out"],
+                        "stored": iso_now()}
+        # bound the cache: drop expired slots and keep the newest few per tool
+        keep, per_tool = {}, Counter()
+        for k, e in sorted(entries.items(), key=lambda kv: str(kv[1].get("stored")), reverse=True):
+            if _cache_age_hours(e.get("stored")) > cache.get("max_age_h", 24) or per_tool[e.get("tool")] >= CACHE_KEEP_PER_TOOL:
+                shutil.rmtree(raw / CACHE_DIR / k[:24], ignore_errors=True)
+                continue
+            per_tool[e.get("tool")] += 1
+            keep[k] = e
+        save_json(index_path, {"schema": 1, "entries": keep})
+        row["cache"] = "stored"
+        row["cache_key"] = key[:16]
+    return row
 
 
 def redact_trufflehog(path: Path) -> None:
@@ -1971,27 +2201,33 @@ def redact_trufflehog(path: Path) -> None:
     write_text(path, text)
 
 
+def redact_raw_file(path: Path) -> bool:
+    """Redact high-confidence secrets in one scanner output file. True if it changed."""
+    if not path.is_file() or path.suffix.lower() not in (".json", ".sarif", ".txt", ".log", ".xml"):
+        return False
+    try:
+        if path.stat().st_size > 20_000_000:
+            return False
+        text = read_text(path, limit=20_000_000)
+        new = text
+        for rx in [rx for name, rx in SECRET_PATTERNS if name != "generic-secret"]:
+            new = rx.sub(lambda m: m.group(0) if SECRET_PLACEHOLDER.search(m.group(0)) else redact(m.group(0)), new)
+        if new != text:
+            write_text(path, new)
+            return True
+    except OSError:
+        pass
+    return False
+
+
 def redact_raw_outputs(raw: Path) -> int:
     """Defence in depth: external tools can echo secret matches in SARIF/JSON/text output."""
     changed = 0
-    high_confidence = [rx for name, rx in SECRET_PATTERNS if name != "generic-secret"]
     for path in sorted(raw.glob("*")):
-        if not path.is_file() or path.name in ("_scan.json", "_tools.tsv"):
+        if not path.is_file() or path.name in ("_scan.json", "_tools.tsv", CACHE_INDEX):
             continue
-        if path.suffix.lower() not in (".json", ".sarif", ".txt", ".log", ".xml"):
-            continue
-        try:
-            if path.stat().st_size > 20_000_000:
-                continue
-            text = read_text(path, limit=20_000_000)
-            new = text
-            for rx in high_confidence:
-                new = rx.sub(lambda m: m.group(0) if SECRET_PLACEHOLDER.search(m.group(0)) else redact(m.group(0)), new)
-            if new != text:
-                write_text(path, new)
-                changed += 1
-        except OSError:
-            continue
+        if redact_raw_file(path):
+            changed += 1
     return changed
 
 
@@ -2648,10 +2884,23 @@ def cmd_scan(args) -> int:
     else:
         specs = plan["entries"]
 
+    tool_timeouts = {}
+    for item in args.tool_timeout or []:
+        m = re.fullmatch(r"\s*([\w:.-]+)\s*=\s*(\d+)\s*", item)
+        if not m or int(m.group(2)) < 1:
+            print("error: --tool-timeout expects ID=SECONDS, got %r" % item, file=sys.stderr)
+            return 2
+        tool_timeouts[m.group(1)] = int(m.group(2))
+    if args.timeout < 1:
+        print("error: --timeout must be at least 1 second", file=sys.stderr)
+        return 2
     rows = []
     approved = []
+    cache = None
     if run_external:
         all_specs = tool_specs(target, pack, raw, offline)
+        if not args.no_cache and selected:
+            cache = {"files_sha256": target_fingerprint(target), "max_age_h": args.cache_max_age}
         for entry in selected:
             matches = [s for s in all_specs if s["name"] == entry["id"] or s["name"].split(":")[0] == entry["id"]]
             if not matches:
@@ -2660,8 +2909,15 @@ def cmd_scan(args) -> int:
             for spec in matches:
                 if offline and spec.get("network"):
                     spec["offline"] = True
-                print("[scan] %s" % spec["name"], flush=True)
-                rows.append(run_tool(spec, target, raw, args.timeout))
+                limit = tool_timeouts.get(spec["name"], tool_timeouts.get(spec["name"].split(":")[0], args.timeout))
+                print("[scan] %s (timeout %ds)" % (spec["name"], limit), file=sys.stderr if args.json else sys.stdout,
+                      flush=True)
+                row = run_tool_cached(spec, target, raw, limit, cache)
+                if row.get("class") not in TOOL_RAN_CLASSES and row.get("class") != "skipped":
+                    print("[scan] %s: %s" % (spec["name"], row["result"]), file=sys.stderr, flush=True)
+                elif row.get("cache") == "hit":
+                    print("[scan] %s: cache hit" % spec["name"], file=sys.stderr if args.json else sys.stdout, flush=True)
+                rows.append(row)
     declined = [e["id"] for e in specs if e["id"] not in approved]
     if run_external and not selected:
         print("note: no approved external tool is available/applicable; running native sweeps only.", file=sys.stderr)
@@ -2694,24 +2950,31 @@ def cmd_scan(args) -> int:
                 reason = "skipped: awaiting consent"
             else:
                 reason = "skipped: not selected"
-            rows.append({"tool": name, "result": reason,
+            rows.append({"tool": name, "result": reason, "class": "skipped",
                          "version": probe_version([binary]) if which(binary) else "-", "output": "-", "note": ""})
         else:
-            rows.append({"tool": name, "result": "skipped: not installed",
+            rows.append({"tool": name, "result": "skipped: not installed", "class": "not-installed",
                          "version": "-", "output": "-", "note": ""})
     native = native_scan(target, raw)
     native["redacted_files"] = redact_raw_outputs(raw)
-    rows.append({"tool": "native-grep", "result": "ran", "version": "built-in",
+    rows.append({"tool": "native-grep", "result": "ran", "class": "ok", "version": "built-in",
                  "output": "grep-*.txt, risky-files.txt, inventory.txt",
                  "note": "%d files; %d hits; %d raw file(s) re-redacted%s" % (
                      native["files_scanned"], sum(native["findings"].values()), native["redacted_files"],
                      ("; filtered %d self-finding(s)" % filtered_self) if filtered_self else "")})
-    tsv = ["tool\tresult\tversion\toutput\tnote"]
+    tsv = ["tool\tresult\tversion\toutput\tnote\tclass\texit_code\tduration_s\tcache"]
     for r in rows:
-        tsv.append("%s\t%s\t%s\t%s\t%s" % (r["tool"], r["result"], r["version"], r["output"], r["note"]))
+        tsv.append("\t".join(str(x).replace("\t", " ") for x in (
+            r["tool"], r["result"], r["version"], r["output"], r["note"], r.get("class", ""),
+            "" if r.get("exit_code") is None else r.get("exit_code"), r.get("duration_s", ""), r.get("cache", ""))))
     write_text(raw / "_tools.tsv", "\n".join(tsv) + "\n")
+    failed = [{"tool": r["tool"], "class": r.get("class"), "result": r["result"]} for r in rows
+              if r.get("class") in ("timeout", "missing-config", "nonzero-exit", "error")]
     scan = {"generated": iso_now(), "target": str(target), "offline": offline,
-            "tools": rows, "native": native, "files": native["files_scanned"],
+            "tools": rows, "failed": failed, "cache": {"enabled": cache is not None,
+                                                       "max_age_h": args.cache_max_age,
+                                                       "hits": sum(1 for r in rows if r.get("cache") == "hit")},
+            "native": native, "files": native["files_scanned"],
             "filtered_self_findings": filtered_self, "consent": consent}
     save_json(raw / "_scan.json", scan)
     if args.update_coverage:
@@ -3698,6 +3961,15 @@ def render_report_md(data: dict, out: Path) -> str:
             ", ".join(consent.get("not_installed") or []) or "none"))
         lines.append("- **Network for scanners**: %s" % ("allowed" if consent.get("network_allowed") else "not allowed"))
         lines.append("- **Built-in sweeps**: always run; they do not depend on external tools.")
+        scan_rec = load_json(out / "raw" / "_scan.json", {}) or {}
+        if scan_rec.get("failed"):
+            lines.append("- **Scanner failures (coverage gaps, not clean results)**: %s" % ", ".join(
+                "%s (%s)" % (f.get("tool"), f.get("class")) for f in scan_rec["failed"]))
+        hits = [t.get("tool") for t in scan_rec.get("tools", []) if t.get("cache") == "hit"]
+        if hits:
+            max_age = (scan_rec.get("cache") or {}).get("max_age_h", 24)
+            lines.append("- **Cached scanner results** (same tool version, files and command, < %gh old): %s" % (
+                float(max_age), ", ".join(hits)))
     else:
         lines.append("- **Tool consent**: no scan consent record yet; run `audit.py scan --plan` and ask the owner.")
     lines.append("")
@@ -4430,7 +4702,9 @@ def build_summary(out: Path, target: Path, data: dict, val: dict) -> dict:
         "tools": {"approved": consent.get("approved", []), "declined": consent.get("declined", []),
                    "not_installed": consent.get("not_installed", []),
                    "network_allowed": consent.get("network_allowed", False),
-                   "ran": [t.get("tool") for t in scan.get("tools", []) if str(t.get("result", "")).startswith("ran")]},
+                   "ran": [t.get("tool") for t in scan.get("tools", []) if str(t.get("result", "")).startswith("ran")],
+                   "failed": scan.get("failed", []),
+                   "cache_hits": [t.get("tool") for t in scan.get("tools", []) if t.get("cache") == "hit"]},
         "database": {"engines": [e.get("label") for e in db.get("engines", [])],
                       "candidates": len(db.get("candidates") or []),
                       "counts": db.get("counts", {}),
@@ -5450,6 +5724,11 @@ def cmd_status(args) -> int:
         next_steps.append("show the tool plan (`audit.py scan --plan`), ask the owner, then run --native-only or --run --tools <ids>")
     if inv.get("databases") and not db:
         next_steps.append("run `audit.py db` for database design/migration/query/cache candidates")
+    for f in scan.get("failed", []) or []:
+        hint = {"timeout": "raise it with --tool-timeout %s=SECONDS" % f.get("tool"),
+                "missing-config": "add the tool's config or record the gap",
+                }.get(f.get("class"), "read raw/%s.console.log" % re.sub(r"\W+", "_", str(f.get("tool"))))
+        next_steps.append("scanner %s failed (%s): %s, or record it as a coverage gap" % (f.get("tool"), f.get("class"), hint))
     if cov_counts.get("source") == "coverage.md":
         next_steps.append("run `audit.py coverage` once to migrate coverage.md into coverage.json")
     elif cov_counts.get("source") == COVERAGE_JSON and (not reviewed or cov_counts.get("unexplained")):
@@ -5609,6 +5888,12 @@ def build_parser():
     p.add_argument("--tools", default="", help="comma-separated tool ids to approve and run")
     p.add_argument("--only", default="", help="alias of --tools")
     p.add_argument("--timeout", type=int, default=300, help="per-tool timeout in seconds (default 300)")
+    p.add_argument("--tool-timeout", action="append", default=[], metavar="ID=SECONDS",
+                   help="override the timeout for one tool, e.g. semgrep=900 (repeatable)")
+    p.add_argument("--no-cache", action="store_true",
+                   help="always re-run approved tools (default: replay a cached result for the same tool version, "
+                        "files and command)")
+    p.add_argument("--cache-max-age", type=float, default=24, help="scanner cache lifetime in hours (default 24)")
     p.add_argument("--update-coverage", action="store_true", help="replace the tool table in coverage.md")
     p.set_defaults(func=cmd_scan)
 

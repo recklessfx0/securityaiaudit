@@ -220,6 +220,109 @@ class UserController {
         coverage = (self.proj / "security-audit-report" / "coverage.md").read_text(encoding="utf-8")
         self.assertIn("native-grep", coverage)
 
+    def fake_tool(self, name, code, out=None):
+        return {"name": name, "cmd": [sys.executable, "-c", code], "out": out or (name + ".json"),
+                "version_cmd": [sys.executable], "network": False, "needs_git": False, "note": "fake",
+                "stdout_out": True}
+
+    def import_audit(self):
+        sys.path.insert(0, str(HERE))
+        import audit
+        sys.path.pop(0)
+        return audit
+
+    def test_scanner_failures_are_classified_not_reported_clean(self):
+        audit = self.import_audit()
+        raw = self.root / "raw"
+        raw.mkdir()
+        cases = {
+            "ok": ("import json; print(json.dumps({'results': []}))", "ok", "ran"),
+            "hits": ("import json,sys; print(json.dumps({'results': [1]})); sys.exit(1)", "findings", "ran"),
+            "nocfg": ("import sys; sys.stderr.write('Error: config file not found: .tool.yml\\n'); sys.exit(2)",
+                      "missing-config", "failed"),
+            "boom": ("import sys; sys.stderr.write('segfault-ish\\n'); sys.exit(3)", "nonzero-exit", "failed"),
+        }
+        for name, (code, cls, prefix) in cases.items():
+            row = audit.run_tool(self.fake_tool(name, code), self.proj, raw, 60)
+            self.assertEqual(row["class"], cls, row)
+            self.assertTrue(row["result"].startswith(prefix), row)
+        missing = dict(self.fake_tool("gone", ""), cmd=["definitely-not-a-scanner-xyz"])
+        self.assertEqual(audit.run_tool(missing, self.proj, raw, 60)["class"], "not-installed")
+        # output is redacted as soon as the tool finishes
+        audit.run_tool(self.fake_tool("leaky", "print('{\"k\": \"AKIAABCDEFGHIJKLMNOP\"}')"), self.proj, raw, 60)
+        self.assertNotIn("AKIAABCDEFGHIJKLMNOP", (raw / "leaky.json").read_text(encoding="utf-8"))
+
+    def test_scanner_timeout_kills_process_tree_and_keeps_partial_output(self):
+        import time as _time
+        audit = self.import_audit()
+        raw = self.root / "raw"
+        raw.mkdir()
+        marker = self.root / "grandchild-survived"
+        code = ("import subprocess,sys,time; print('partial-line', flush=True); "
+                "subprocess.Popen([sys.executable,'-c',\"import time;time.sleep(4);open(%r,'w').write('x')\"]); "
+                "time.sleep(60)" % str(marker))
+        started = _time.time()
+        row = audit.run_tool(self.fake_tool("hang", code, out="hang.txt"), self.proj, raw, 2)
+        self.assertLess(_time.time() - started, 30)
+        self.assertEqual(row["class"], "timeout")
+        self.assertTrue(row["partial"])
+        self.assertIn("timeout after 2s (partial output kept)", row["result"])
+        self.assertIn("partial-line", (raw / "hang.txt").read_text(encoding="utf-8"))
+        _time.sleep(6)
+        self.assertFalse(marker.exists(), "the grandchild process outlived the timeout")
+
+    def test_scanner_cache_replays_same_inputs_and_invalidates_on_change(self):
+        audit = self.import_audit()
+        raw = self.root / "raw"
+        raw.mkdir()
+        counter = self.root / "runs.txt"
+        code = ("import json; f=open(%r,'a'); f.write('x'); f.close(); "
+                "print(json.dumps({'key': 'AKIAABCDEFGHIJKLMNOP', 'n': 1}))" % str(counter))
+        spec = self.fake_tool("counted", code)
+        cache = {"files_sha256": audit.target_fingerprint(self.proj), "max_age_h": 24}
+        row = audit.run_tool_cached(spec, self.proj, raw, 60, cache)
+        self.assertEqual((row["class"], row["cache"]), ("ok", "stored"))
+        (raw / "counted.json").unlink()
+        row = audit.run_tool_cached(spec, self.proj, raw, 60, cache)
+        self.assertEqual((row["class"], row["cache"]), ("cached", "hit"))
+        self.assertTrue(row["result"].startswith("ran (cached ok result"))
+        self.assertEqual(counter.read_text(), "x")  # not executed again
+        self.assertTrue((raw / "counted.json").is_file())  # output restored
+        for cached in (raw / "_cache").rglob("*.json"):
+            self.assertNotIn("AKIAABCDEFGHIJKLMNOP", cached.read_text(encoding="utf-8"))
+        index = json.loads((raw / "_cache.json").read_text(encoding="utf-8"))
+        entry = next(iter(index["entries"].values()))
+        self.assertEqual(entry["target_files_sha256"], cache["files_sha256"])
+        # report output never changes the fingerprint; a source edit does
+        (self.proj / "security-audit-report").mkdir(exist_ok=True)
+        (self.proj / "security-audit-report" / "x.md").write_text("noise", encoding="utf-8")
+        self.assertEqual(audit.target_fingerprint(self.proj), cache["files_sha256"])
+        write(self.proj / "routes" / "web.php", "<?php\n// changed\n")
+        cache2 = {"files_sha256": audit.target_fingerprint(self.proj), "max_age_h": 24}
+        self.assertNotEqual(cache2["files_sha256"], cache["files_sha256"])
+        self.assertEqual(audit.run_tool_cached(spec, self.proj, raw, 60, cache2)["cache"], "stored")
+        self.assertEqual(counter.read_text(), "xx")
+        # expired entries and --no-cache (cache=None) run the tool again
+        self.assertEqual(audit.run_tool_cached(spec, self.proj, raw, 60, dict(cache2, max_age_h=0))["cache"], "stored")
+        self.assertNotIn("cache", audit.run_tool_cached(spec, self.proj, raw, 60, None))
+        self.assertEqual(counter.read_text(), "xxxx")
+        # failures are never cached
+        bad = self.fake_tool("bad", "import sys; sys.exit(3)")
+        self.assertEqual(audit.run_tool_cached(bad, self.proj, raw, 60, cache2)["cache"], "miss")
+        self.assertEqual(audit.run_tool_cached(bad, self.proj, raw, 60, cache2)["class"], "nonzero-exit")
+
+    def test_scan_ledger_columns_and_timeout_flag_validation(self):
+        self.init()
+        p = self.run_cli("scan", ".", "--tool-timeout", "semgrep", expect=2)
+        self.assertIn("ID=SECONDS", p.stderr)
+        self.run_cli("scan", ".", "--native-only")
+        header = (self.proj / "security-audit-report" / "raw" / "_tools.tsv").read_text(encoding="utf-8").splitlines()[0]
+        self.assertEqual(header.split("\t"), ["tool", "result", "version", "output", "note", "class", "exit_code",
+                                              "duration_s", "cache"])
+        scan = json.loads((self.proj / "security-audit-report" / "raw" / "_scan.json").read_text(encoding="utf-8"))
+        self.assertEqual(scan["failed"], [])
+        self.assertIn("cache", scan)
+
     def cov_path(self):
         return self.proj / "security-audit-report" / "coverage.json"
 

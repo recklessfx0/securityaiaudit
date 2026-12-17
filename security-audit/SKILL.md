@@ -110,11 +110,23 @@ tooling.
 The consent decision is saved in `raw/_consent.json` and shown in the final report. A tool that was not
 installed or not approved is reported as skipped, never as clean.
 
+Approved tools run with a timeout (`--timeout`, default 300 s; per tool: `--tool-timeout semgrep=900`).
+A timeout kills the tool's whole process tree and keeps its partial output. Every run is classified as
+`ok`, `findings`, `cached`, `timeout`, `missing-config`, `nonzero-exit`, `not-installed` or `error`. Only
+the first three count as "ran"; the others are coverage gaps that the report names. A non-zero exit with
+usable output is `findings` (most scanners do that), not a failure.
+
+Results are cached in `raw/_cache.json` for 24 h (`--cache-max-age`). The key is the tool id, its version,
+a SHA-256 of the target's files plus git HEAD, and the command line, so any change re-runs the tool. Use
+`--no-cache` to force a fresh run. Cached output is redacted, and cache hits are shown in `_tools.tsv`,
+`coverage.md` and the report.
+
 Read `security-audit-report/inventory.md` and `raw/`:
 - `inventory.md` — stack, databases, entry points, route hints, risky files, modules to load.
 - `db-audit.md` / `db-audit.json` — static database candidates; each still needs REFUTE.
 - `raw/grep-*.txt` — hypotheses, never findings. Every hit goes through REFUTE.
-- `raw/_tools.tsv` / `_scan.json` — what actually ran; never claim a skipped tool ran.
+- `raw/_tools.tsv` / `_scan.json` — what actually ran (`class`, exit code, duration, cache hit) and what
+  failed (`_scan.json` → `failed`); never claim a skipped, timed-out or failed tool ran.
 
 Fill the coverage ledger *before* deep-diving: every component gets `full`, `skimmed`, `not reviewed`
 or `out of scope` plus a reason. `coverage.json` is the source of truth; `coverage.md` is rendered from it:
