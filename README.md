@@ -21,6 +21,19 @@ Agent:  detects your stack → loads only the relevant checklists → runs safe 
         → records evidence → validates it → writes REPORT.md, findings.json, findings.sarif
 ```
 
+![Security AI Audit demo: audit.py validate catching a hallucinated finding and generating REPORT.md](docs/media/demo.gif)
+
+<details>
+<summary><b>Screenshots: evidence gate failure (<code>validate</code>) &amp; generated <code>REPORT.md</code></b></summary>
+
+| Evidence gate catches an LLM hallucination (`audit.py validate`) | Generated `REPORT.md` &amp; `findings/F-001.md` |
+|---|---|
+| ![audit.py validate catching hallucinated line and snippet](docs/media/validate-fail.png) | ![Generated REPORT.md and F-001.md evidence preview](docs/media/report-preview.png) |
+
+High-resolution MP4 recording (28s, 1280×720): [`docs/media/demo.mp4`](docs/media/demo.mp4).
+
+</details>
+
 > [!WARNING]
 > **Only audit systems you own or are explicitly authorised to test.** This is an AI-assisted review aid,
 > not a penetration test, a compliance certification or legal advice. It can miss issues and misjudge
