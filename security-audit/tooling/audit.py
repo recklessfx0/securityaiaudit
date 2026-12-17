@@ -58,6 +58,15 @@ TOOLS_INDEX = "tooling/tools.json"
 LEARNING_FILE = "learning.json"
 LEARNING_MD = "learning.md"
 NEEDS_VALIDATION_MD = "NEEDS-VALIDATION.md"
+SPOT_CHECK_MD = "SPOT-CHECK.md"
+SPOT_CHECK_OTHERS = 3
+SPOT_CHECK_QUESTIONS = [
+    ("guard", "Every guard/middleware cited in the trace or refutation is actually bound to this route/handler "
+              "(not merely present elsewhere in the codebase)."),
+    ("source", "The trace's source is attacker-controlled under the stated preconditions."),
+    ("root-cause", "The fix closes the root cause for every listed location and caller, not only the first one."),
+    ("priority", "The priority and status match the impact and preconditions as written."),
+]
 
 PACK_DIR = Path(__file__).resolve().parent.parent
 PACK_ROOT = PACK_DIR.parent
@@ -3096,6 +3105,9 @@ def validate_findings(data: dict, target: Path, out: Path, strict: bool = False)
     e, w = check_rejected(data, findings, target)
     errors += e
     warnings += w
+    e, w = check_spot_check(data, findings, meta)
+    errors += e
+    warnings += w
     for key, n in triples.items():
         if n > 1:
             warnings.append("possible duplicate: %d findings share title+location %r" % (n, key))
@@ -3165,6 +3177,155 @@ def cmd_validate(args) -> int:
 # ---------------------------------------------------------------------------
 # new-finding / render
 # ---------------------------------------------------------------------------
+
+def finding_fingerprint(f: dict) -> str:
+    """Hash of the parts of a finding a spot-check judges; any change means the check must be redone."""
+    keys = ("title", "priority", "status", "locations", "trace", "preconditions", "refutation_attempted",
+            "impact", "fix")
+    blob = json.dumps({k: f.get(k) for k in keys}, sort_keys=True, ensure_ascii=False)
+    return hashlib.sha256(blob.encode("utf-8")).hexdigest()[:16]
+
+
+def spot_check_sample(findings: list, take_all: bool = False) -> list:
+    """All P0/P1, then the next SPOT_CHECK_OTHERS findings by priority (deterministic)."""
+    order = {p: i for i, p in enumerate(PRIORITIES)}
+    fs = sorted((f for f in findings if isinstance(f, dict) and f.get("id")),
+                key=lambda f: (order.get(f.get("priority"), 9), str(f.get("id"))))
+    if take_all:
+        return [f["id"] for f in fs]
+    high = [f["id"] for f in fs if f.get("priority") in ("P0", "P1")]
+    rest = [f["id"] for f in fs if f.get("priority") not in ("P0", "P1")][:SPOT_CHECK_OTHERS]
+    return high + rest
+
+
+def check_spot_check(data: dict, findings: list, meta: dict) -> tuple:
+    errors, warnings = [], []
+    sc = data.get("spot_check")
+    if sc is not None and not isinstance(sc, dict):
+        return ["spot_check must be an object"], warnings
+    sc = sc or {}
+    results = sc.get("results") or {}
+    if not isinstance(results, dict):
+        return ["spot_check.results must be an object"], warnings
+    by_id = {f.get("id"): f for f in findings if isinstance(f, dict)}
+    for fid, r in results.items():
+        if not isinstance(r, dict):
+            errors.append("spot_check.results.%s must be an object" % fid)
+            continue
+        if r.get("result") not in ("pass", "fail"):
+            errors.append("spot_check.results.%s.result must be pass or fail" % fid)
+        if fid not in by_id:
+            warnings.append("spot_check covers %s, which is no longer a finding" % fid)
+        elif r.get("result") == "fail":
+            warnings.append("%s failed the spot-check (%s): fix the finding, then re-check it" % (
+                fid, r.get("note") or "no note"))
+        elif r.get("fingerprint") and r["fingerprint"] != finding_fingerprint(by_id[fid]):
+            warnings.append("%s changed after its spot-check; run `audit.py spotcheck --record %s` again" % (fid, fid))
+    if meta.get("status") != "final" or meta.get("mode") == "triage" or not by_id:
+        return errors, warnings
+    if not sc:
+        warnings.append("meta.status is final but no pre-final spot-check was recorded (audit.py spotcheck)")
+        return errors, warnings
+    missing = [fid for fid in spot_check_sample(list(by_id.values())) if fid not in results]
+    if missing:
+        warnings.append("spot-check is incomplete: no result for %s" % ", ".join(missing))
+    return errors, warnings
+
+
+def render_spot_check_md(data: dict, sample: list) -> str:
+    by_id = {f.get("id"): f for f in (data.get("findings") or []) if isinstance(f, dict)}
+    results = ((data.get("spot_check") or {}).get("results") or {})
+    lines = ["# Pre-final semantic spot-check", ""]
+    lines.append("A fresh context (the verifier or critic in `DELEGATION.md`, or the same agent re-reading the code as "
+                 "someone else's claim) checks what `validate` cannot. Sample: every P0/P1 and the next %d findings "
+                 "by priority. Record each result with `audit.py spotcheck <target> --record F-### --result pass|fail "
+                 "--note \"...\" --reviewer <role>`." % SPOT_CHECK_OTHERS)
+    lines.append("")
+    if not sample:
+        lines.append("No findings to check.")
+        lines.append("")
+        return "\n".join(lines)
+    for fid in sample:
+        f = by_id.get(fid) or {}
+        r = results.get(fid) or {}
+        mark = {"pass": "x", "fail": "!"}.get(r.get("result"), " ")
+        lines.append("## [%s] %s — %s (%s, %s)" % (mark, fid, f.get("title", "?"), f.get("priority", "?"),
+                                                f.get("status", "?")))
+        lines.append("")
+        locs = ", ".join("`%s:%s`" % (l.get("file"), l.get("line", "?"))
+                         for l in (f.get("locations") or []) if isinstance(l, dict))
+        lines.append("- **Locations**: %s" % (locs or "?"))
+        for i, step in enumerate(f.get("trace") or [], 1):
+            lines.append("- Trace %d: %s" % (i, step))
+        lines.append("- **Refutation attempted**: %s" % (f.get("refutation_attempted") or "—"))
+        lines.append("- **Fix**: %s" % (f.get("fix") or "—"))
+        lines.append("")
+        for key, q in SPOT_CHECK_QUESTIONS:
+            lines.append("- [ ] `%s` %s" % (key, q))
+        if r:
+            lines.append("")
+            lines.append("**Result**: %s%s%s" % (r.get("result"), (" — " + r["note"]) if r.get("note") else "",
+                                                 (" (%s, %s)" % (r.get("reviewer") or "?", r.get("date") or "?"))))
+        lines.append("")
+    return "\n".join(lines)
+
+
+def cmd_spotcheck(args) -> int:
+    target = resolve_target(args)
+    out = find_report_dir(target, args.out)
+    findings_path = out / "findings.json"
+    data = load_json(findings_path, None)
+    if not isinstance(data, dict):
+        print("error: %s not found or invalid; run init first" % findings_path, file=sys.stderr)
+        return 2
+    findings = [f for f in (data.get("findings") or []) if isinstance(f, dict)]
+    by_id = {f.get("id"): f for f in findings}
+    sc = data.get("spot_check")
+    if not isinstance(sc, dict):
+        sc = {}
+    results = sc.get("results") if isinstance(sc.get("results"), dict) else {}
+    sample = spot_check_sample(findings, take_all=args.all)
+    sample += [fid for fid in (sc.get("sample") or []) if fid in by_id and fid not in sample]
+    changed = False
+    if args.record:
+        if args.result not in ("pass", "fail"):
+            print("error: --record needs --result pass|fail", file=sys.stderr)
+            return 2
+        if args.result == "fail" and not (args.note or "").strip():
+            print("error: a failed spot-check needs --note (what is wrong)", file=sys.stderr)
+            return 2
+        for fid in args.record:
+            if fid not in by_id:
+                print("error: %s is not a finding" % fid, file=sys.stderr)
+                return 2
+            results[fid] = {"result": args.result, "note": args.note or "", "reviewer": args.reviewer or "",
+                            "date": today(), "fingerprint": finding_fingerprint(by_id[fid])}
+            if fid not in sample:
+                sample.append(fid)
+            print("[spotcheck] %s -> %s%s" % (fid, args.result, (" (" + args.note + ")") if args.note else ""))
+        changed = True
+    if changed or sc.get("sample") != sample:
+        sc.update({"sample": sample, "results": results, "updated": iso_now()})
+        data["spot_check"] = sc
+        save_json(findings_path, data)
+    write_text(out / SPOT_CHECK_MD, render_spot_check_md(data, sample))
+    current = {fid: r for fid, r in results.items() if fid in by_id}
+    stale = [fid for fid, r in current.items() if r.get("fingerprint") != finding_fingerprint(by_id[fid])]
+    todo = [fid for fid in sample if fid not in current or fid in stale]
+    failed = [fid for fid, r in current.items() if r.get("result") == "fail"]
+    summary = {"sample": sample, "done": [f for f in sample if f not in todo], "todo": todo, "stale": stale,
+               "failed": failed, "checklist": str(out / SPOT_CHECK_MD)}
+    if args.json:
+        print(json.dumps(summary, indent=2, ensure_ascii=False))
+        return 0
+    if not args.record:
+        print("Sample (%d): %s" % (len(sample), ", ".join(sample) or "none"))
+        print("Checklist: %s" % (out / SPOT_CHECK_MD))
+    print("spotcheck: %d sampled, %d done, %d to do%s%s" % (
+        len(sample), len(summary["done"]), len(todo),
+        (", stale: " + ", ".join(stale)) if stale else "", (", FAILED: " + ", ".join(failed)) if failed else ""))
+    return 0
+
 
 def next_rejected_id(rejected: list) -> str:
     nums = [int(m.group(1)) for r in rejected if isinstance(r, dict)
@@ -3702,6 +3863,7 @@ def render_report_md(data: dict, out: Path) -> str:
     lines.append("| `inventory.md` / `inventory.json` | stack and attack surface |")
     lines.append("| `coverage.json` / `coverage.md` | coverage ledger (source of truth / rendered) and tool table |")
     lines.append("| `%s` | non-Confirmed findings and the check that would confirm or disprove each |" % NEEDS_VALIDATION_MD)
+    lines.append("| `%s` | pre-final semantic spot-check checklist (`audit.py spotcheck`) |" % SPOT_CHECK_MD)
     lines.append("| `threat-model.md` | STRIDE model (standard/deep) |")
     lines.append("| `db-audit.md` / `db-audit.json` | static database candidates (schema, migrations, queries, config, caching) |")
     lines.append("| `%s` / `%s` | known CVEs in dependencies (OSV, CISA KEV, EPSS, EUVD) and upgrade plan |" % (VULN_MD, VULN_JSON))
@@ -3739,6 +3901,26 @@ def render_report_md(data: dict, out: Path) -> str:
                                                     md_escape(r.get("candidate")), md_escape(r.get("reason"))))
     else:
         lines.append("None recorded. Record disproved candidates with `audit.py reject` so the refutation work is kept.")
+    lines.append("")
+    sc = data.get("spot_check") if isinstance(data.get("spot_check"), dict) else {}
+    res = sc.get("results") if isinstance(sc.get("results"), dict) else {}
+    lines.append("## Appendix D — Pre-final spot-check")
+    lines.append("")
+    if res:
+        by_id = {f.get("id"): f for f in findings}
+        lines.append("| Finding | Result | Reviewer | Date | Note |")
+        lines.append("|---|---|---|---|---|")
+        for fid in sc.get("sample") or sorted(res):
+            r = res.get(fid)
+            if not isinstance(r, dict):
+                lines.append("| %s | **not checked** | - | - | - |" % fid)
+                continue
+            stale = fid in by_id and r.get("fingerprint") not in (None, finding_fingerprint(by_id[fid]))
+            lines.append("| %s | %s%s | %s | %s | %s |" % (fid, r.get("result"), " (finding changed since)" if stale else "",
+                                                       md_escape(r.get("reviewer") or "-"), r.get("date") or "-",
+                                                       md_escape(r.get("note") or "")))
+    else:
+        lines.append("Not performed yet. Run `audit.py spotcheck` before setting `meta.status` to `final`.")
     lines.append("")
     lines.append("---")
     lines.append("_Generated by `audit.py render` from `findings.json` on %s. Edit the JSON, not this file._" % iso_now())
@@ -4232,6 +4414,9 @@ def build_summary(out: Path, target: Path, data: dict, val: dict) -> dict:
         "rejected": len([r for r in (data.get("rejected") or []) if isinstance(r, dict)]),
         "needs_validation": sum(1 for f in (data.get("findings") or []) if isinstance(f, dict)
                                 and f.get("status") != "Confirmed"),
+        "spot_check": {k: len(v) if isinstance(v, (list, dict)) else 0 for k, v in (
+            ("sample", (data.get("spot_check") or {}).get("sample") or []),
+            ("results", (data.get("spot_check") or {}).get("results") or {}))},
         "tools": {"approved": consent.get("approved", []), "declined": consent.get("declined", []),
                    "not_installed": consent.get("not_installed", []),
                    "network_allowed": consent.get("network_allowed", False),
@@ -5267,6 +5452,11 @@ def cmd_status(args) -> int:
                and not str(f.get("validation_plan") or "").strip()]
     if no_plan:
         next_steps.append("add a validation_plan to %s (shown in %s)" % (", ".join(no_plan[:6]), NEEDS_VALIDATION_MD))
+    sc_res = (data.get("spot_check") or {}).get("results") or {}
+    sc_todo = [fid for fid in spot_check_sample(findings) if fid not in sc_res]
+    if findings and sc_todo and state.get("mode") != "triage":
+        next_steps.append("before final: run the pre-final spot-check (audit.py spotcheck; %d to check: %s)" % (
+            len(sc_todo), ", ".join(sc_todo[:6])))
     if findings:
         next_steps.append("use `audit.py finish` to validate, learn, render and save the final package")
     if not findings:
@@ -5444,6 +5634,15 @@ def build_parser():
     p.add_argument("--validation-plan", default="",
                    help="the local/staging check that would confirm or disprove it (recommended unless Confirmed)")
     p.set_defaults(func=cmd_new_finding)
+
+    p = sub.add_parser("spotcheck", help="pre-final semantic spot-check: sample findings, record pass/fail")
+    add_common(p)
+    p.add_argument("--record", action="append", default=[], metavar="F-###", help="finding id to record (repeatable)")
+    p.add_argument("--result", default=None, choices=["pass", "fail"])
+    p.add_argument("--note", default="", help="what was checked / what is wrong (required for fail)")
+    p.add_argument("--reviewer", default="", help="verifier | critic | self | name")
+    p.add_argument("--all", action="store_true", help="sample every finding, not only P0/P1 + %d" % SPOT_CHECK_OTHERS)
+    p.set_defaults(func=cmd_spotcheck)
 
     p = sub.add_parser("reject", help="record a candidate that Pass B disproved, so resumed audits skip it")
     add_common(p)

@@ -264,6 +264,7 @@ $AUDIT reject . --candidate "string-built SQL in export()" --file src/ReportCont
   --reason "sort column allowlisted at :27; values bound at :33"
 
 $AUDIT validate .                    # evidence gate
+$AUDIT spotcheck .                   # pre-final semantic spot-check (P0/P1 + 3), then --record F-### --result pass
 $AUDIT finish .                      # REPORT.md, findings.sarif, summary.json, learning.md
 ```
 
@@ -471,6 +472,7 @@ security-audit-report/            # git-ignored by the installer; may contain se
 ├── findings.json                 # source of truth (schema: templates/findings.schema.json)
 ├── findings/F-001.md             # per-finding evidence, trace, refutation, CVSS v4, fix
 ├── NEEDS-VALIDATION.md           # non-Confirmed findings + the check that would confirm/disprove each
+├── SPOT-CHECK.md                 # pre-final semantic spot-check checklist and results
 ├── findings.sarif                # SARIF 2.1.0 for GitHub code scanning and IDE viewers
 ├── summary.json                  # machine-readable counts, tools, coverage, dependencies
 ├── coverage.json                 # coverage ledger, source of truth (schema: templates/coverage.schema.json)

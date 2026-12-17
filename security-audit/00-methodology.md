@@ -32,6 +32,7 @@ $AUDIT deps <target> [--online]         # dependency inventory; with consent kno
 $AUDIT coverage <target> --set <path> --status full|skimmed|not-reviewed|out-of-scope [--reason ...]
 $AUDIT new-finding <target> ...         # one finding as soon as it has a trace (+ --validation-plan)
 $AUDIT reject <target> ...              # a candidate Pass B disproved, with the reason (kept for resumes)
+$AUDIT spotcheck <target> [--record F-### --result pass|fail]   # pre-final semantic spot-check
 $AUDIT validate <target>                # schema + file:line evidence + secret redaction + consistency
 $AUDIT finish <target>                  # validate + learn + render + summary.json
 $AUDIT learn <target> --from-report     # improvement proposals; ask before reporting upstream
@@ -159,6 +160,8 @@ If you find a live-looking secret: report location + type + redacted preview (fi
 
 ## 10. Definition of done (machine-checkable)
 - `audit.py validate` exits 0; `meta.status = "final"`; `meta.residual_risk` is filled.
+- The pre-final spot-check (`audit.py spotcheck`, `DELEGATION.md`) passed for every sampled finding
+  (all P0/P1 + three more) and none changed since (except in `triage` mode).
 - Every finding has `locations` (file:line), `trace`, preconditions, impact, `refutation_attempted`,
   CWE + OWASP mapping, and a minimal fix. `Confirmed` findings have a PoC or tool evidence.
 - `coverage.json` (rendered to `coverage.md`) has no unexplained `not-reviewed`/`out-of-scope` row and no

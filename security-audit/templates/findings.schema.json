@@ -83,6 +83,19 @@
         }
       }
     },
+    "spot_check": {
+      "type": "object",
+      "description": "Pre-final semantic spot-check (`audit.py spotcheck`). Required for a final report (except triage): every sampled finding needs a result whose fingerprint still matches the finding.",
+      "properties": {
+        "sample": {"type": "array", "items": {"type": "string", "pattern": "^F-[0-9]{3}$"}},
+        "updated": {"type": "string"},
+        "results": {
+          "type": "object",
+          "description": "Keyed by finding id.",
+          "properties": {}
+        }
+      }
+    },
     "rejected": {
       "type": "array",
       "description": "Candidates that Pass B disproved (`audit.py reject`). Not findings: kept so resumed or follow-up audits do not re-raise them. `validate` warns when the cited code changed since the refutation.",

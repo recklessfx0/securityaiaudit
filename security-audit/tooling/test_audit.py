@@ -359,6 +359,43 @@ class UserController {
         summary = json.loads((report / "summary.json").read_text(encoding="utf-8"))
         self.assertEqual(summary["needs_validation"], 2)
 
+    def test_spotcheck_samples_records_and_gates_final(self):
+        self.init()
+        self.add_finding()  # F-001, P1
+        for i in range(4):  # F-002..F-005, P3
+            self.run_cli("new-finding", ".", "--title", "Verbose error page %d" % i, "--priority", "P3",
+                         "--status", "Confirmed", "--cwe", "CWE-209", "--file", "routes/web.php", "--line", "3",
+                         "--trace", "routes/web.php:3 - handler", "--refutation", "debug on", "--poc", "curl",
+                         "--impact", "info leak", "--fix", "APP_DEBUG=false")
+        out = json.loads(self.run_cli("spotcheck", ".", "--json").stdout)
+        self.assertEqual(out["sample"], ["F-001", "F-002", "F-003", "F-004"])  # P1 + next three
+        report = self.proj / "security-audit-report"
+        self.assertIn("root-cause", (report / "SPOT-CHECK.md").read_text(encoding="utf-8"))
+        # final without the spot-check: strict blocks it
+        data = self.load_findings()
+        data["meta"]["status"] = "final"
+        (report / "findings.json").write_text(json.dumps(data), encoding="utf-8")
+        w = json.loads(self.run_cli("validate", ".", "--json").stdout)["warnings"]
+        self.assertTrue(any("spot-check is incomplete" in x and "F-001" in x for x in w), w)
+        self.run_cli("spotcheck", ".", "--record", "F-003", "--result", "fail", expect=2)  # fail needs a note
+        self.run_cli("spotcheck", ".", "--record", "F-001", "--record", "F-002", "--record", "F-003",
+                     "--record", "F-004", "--result", "pass", "--reviewer", "verifier", "--note", "ok")
+        w = json.loads(self.run_cli("validate", ".", "--json").stdout)["warnings"]
+        self.assertFalse(any("spot-check" in x or "spot_check" in x for x in w), w)
+        self.run_cli("spotcheck", ".", "--record", "F-003", "--result", "fail", "--note", "fix misses import()")
+        w = json.loads(self.run_cli("validate", ".", "--json").stdout)["warnings"]
+        self.assertTrue(any("F-003 failed the spot-check" in x for x in w), w)
+        self.run_cli("spotcheck", ".", "--record", "F-003", "--result", "pass", "--note", "fixed")
+        # editing a checked finding makes its result stale
+        data = self.load_findings()
+        data["findings"][0]["fix"] = "use a bound parameter and validate id"
+        (report / "findings.json").write_text(json.dumps(data), encoding="utf-8")
+        w = json.loads(self.run_cli("validate", ".", "--json").stdout)["warnings"]
+        self.assertTrue(any("F-001 changed after its spot-check" in x for x in w), w)
+        self.run_cli("render", ".")
+        self.assertIn("Appendix D — Pre-final spot-check",
+                      (report / "REPORT.md").read_text(encoding="utf-8"))
+
     def test_status_json_has_next_steps(self):
         self.run_cli("status", ".", "--json", expect=0)  # not initialised is still a valid answer
         self.init()

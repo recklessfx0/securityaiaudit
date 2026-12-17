@@ -190,7 +190,14 @@ missing trace, missing refutation, `Confirmed` without a PoC, `P0/P1` still `Pos
 unreviewed coverage. Fix them or justify them in the report.
 
 Before `final`, run the pre-final semantic spot-check from `DELEGATION.md` (guards really apply to the
-route, fixes close the root cause for every location) and record it in the ledger.
+route, fixes close the root cause for every location):
+
+```bash
+$AUDIT spotcheck <target>        # samples every P0/P1 + 3 more, writes SPOT-CHECK.md
+$AUDIT spotcheck <target> --record F-001 --result pass --reviewer verifier --note "…"
+```
+
+`validate --strict` blocks a `final` report whose spot-check is missing, incomplete, failed or stale.
 
 Put narrative in `findings.json` `meta` (`executive_summary`, `positive_observations`, `compliance`,
 `residual_risk`) — `REPORT.md` is generated. Then set `meta.status = "final"`, run

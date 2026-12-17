@@ -76,16 +76,27 @@ residual risk.
 ## Pre-final semantic spot-check
 
 `validate` checks evidence mechanically (file exists, line matches, fields present). Before setting
-`meta.status = "final"`, a fresh context (the verifier or critic role) samples the findings — all P0/P1 and
-at least three others — and checks what a parser cannot:
+`meta.status = "final"`, a fresh context (the verifier or critic role) checks a sample of the findings —
+every P0/P1 plus the next three by priority (`audit.py spotcheck` picks it and writes `SPOT-CHECK.md`) — for
+what a parser cannot see:
 
 - the cited guard/middleware really applies to the route in the trace (not just exists in the codebase);
 - the trace's source is attacker-controlled under the stated preconditions;
 - the proposed fix closes the **root cause** for every listed location, not only the first one;
 - the priority matches the impact and preconditions written in the finding.
 
-Record the result with `audit.py coverage --set "spot-check: findings" --status full --reviewer verifier
---pass spot-check --notes "F-001, F-003, F-007 checked; F-003 fix widened to all callers"`.
+```bash
+$AUDIT spotcheck <target>                                    # sample + SPOT-CHECK.md checklist
+$AUDIT spotcheck <target> --record F-001 --record F-004 --result pass --reviewer verifier \
+  --note "guards traced to routes/api.php:12; fix covers both callers"
+$AUDIT spotcheck <target> --record F-003 --result fail --reviewer verifier \
+  --note "fix only patches export(); import() builds the same query"
+```
+
+A `fail` means: fix the finding (or downgrade it), then record it again. Each result stores a fingerprint of
+the finding; if the finding changes afterwards, `validate` asks for a re-check. With `meta.status = "final"`,
+`validate` warns about a missing, incomplete, failed or stale spot-check, so `validate --strict` blocks the
+final report until it is done (`triage` mode is exempt).
 
 ## Harness mapping
 
@@ -107,8 +118,8 @@ When the harness cannot isolate contexts, run the same steps in one session with
 2. For each brief, re-read the code from the source line forward as if it were someone else's claim; write
    the refutation attempt first, the verdict second.
 3. Before `finish`, run the Coverage Critic checklist and the spot-check explicitly and record them with
-   `--reviewer self --pass critic` / `--pass spot-check`, so the report shows that independence was
-   **not** available.
+   `audit.py coverage … --reviewer self --pass critic` and `audit.py spotcheck … --reviewer self`, so the
+   report shows that independence was **not** available.
 4. State in `meta.residual_risk` that discovery and verification were done by the same agent.
 
 `SKILL.md` stays canonical: if anything here seems to conflict with it or with `00-methodology.md`, they win.
