@@ -117,11 +117,14 @@ TOOLS = {
             "poc": {"type": "string"},
             "fix": {"type": "string"},
             "regression_test": {"type": "string"},
+            "patch": {"type": "string", "description": "unified diff file (inside a root) that fixes it; must "
+                                                       "apply cleanly or nothing is recorded"},
             "reference": arr("reference URLs"),
             "cvss_vector": {"type": "string", "pattern": "^CVSS:4\\.0/"},
             "cvss_score": {"type": "number", "minimum": 0, "maximum": 10},
         }, ["target", "title", "cwe", "file", "trace", "refutation", "impact", "fix"]),
         "argv": lambda a: new_finding_argv(a),
+        "path_args": ["patch"],
     },
     "validate": {
         "description": "Evidence gate: schema, file:line exists and matches the snippet, redaction, consistency.",
@@ -195,6 +198,16 @@ OPTIONAL_TOOLS = {
         + (["--carry-over"] if a.get("carry_over") else []),
         "path_args": ["baseline"],
     }),
+    "patch": ("patch", {
+        "description": "Attach a fix diff to a finding (it must apply cleanly to the audited tree), or, without "
+                       "finding/file, check that every attached patch still applies.",
+        "schema": obj({"target": TARGET, "finding": {"type": "string", "pattern": "^F-[0-9]{3,}$"},
+                       "file": {"type": "string", "description": "unified diff file inside a root"}}, ["target"]),
+        "argv": lambda a: ["patch", a["target"]] + opt(a, "finding") + opt(a, "file")
+        + ([] if a.get("finding") else ["--json"]),
+        "path_args": ["file"],
+        "json_exit_ok": True,
+    }),
     "spotcheck": ("spotcheck", {
         "description": "Pre-final semantic spot-check: list the sample or record pass/fail for findings.",
         "schema": obj({"target": TARGET, "record": arr("finding ids"),
@@ -217,7 +230,7 @@ def new_finding_argv(a):
     argv = ["new-finding", a["target"]]
     for key in ("title", "summary", "priority", "status", "confidence", "file", "line", "symbol", "snippet",
                 "component", "exposure", "preconditions", "tool_evidence", "refutation", "impact", "poc", "fix",
-                "regression_test", "cvss_vector", "cvss_score"):
+                "regression_test", "patch", "cvss_vector", "cvss_score"):
         argv += opt(a, key)
     for key in ("cwe", "owasp", "asvs", "extra_id", "trace", "reference"):
         for v in a.get(key) or []:

@@ -209,6 +209,21 @@ covers it). `--carry-over` imports the baseline's refutations whose anchored sni
 warning, so `validate --strict` blocks a final report until you re-record it with `new-finding` or refute it
 with `reject`. The classification is recomputed on every render, so add findings before or after `compare`.
 
+**Fix patches.** When the fix is small and concrete, attach it as a unified diff relative to the target. The tool
+copies it to `patches/F-###.patch` only if every hunk matches the audited code exactly (line offsets are fine,
+fuzz is not), shows it in `findings/F-###.md`, and `validate` re-checks it, so a stale or hallucinated diff
+fails the evidence gate like a stale snippet. Paths outside the target and unredacted secrets are rejected.
+
+```bash
+$AUDIT new-finding <target> ... --patch fix.diff --regression-test "tests/test_x.py::test_id_is_bound fails before, passes after"
+$AUDIT patch <target> --finding F-003 --file fix.diff   # attach later
+$AUDIT patch <target>                                   # recheck every attached patch (exit 1 if one no longer applies)
+```
+
+Write the patch into the scratch area, never into the owner's tree, and never apply it yourself: it is a proposal
+the owner reviews (`git apply --check patches/F-003.patch`). The `regression_test` names the local test that
+fails before and passes after (see `00-methodology.md` §8).
+
 Rules that keep recall high and false positives low:
 - One finding per **root cause**; list every instance under `locations`/`trace`.
 - A framework guess is not a mitigation. Verify auto-escaping, parameterisation, auth middleware,
