@@ -648,7 +648,7 @@ def collect_evidence(cond: dict, tree: Tree, depth: int = 0) -> list:
     return list(OrderedDict.fromkeys(evidence))
 
 
-def detect_inventory(target: Path, mode: str = "standard") -> dict:
+def detect_inventory(target: Path, mode: str = "standard", hotspots: bool = True) -> dict:
     index = load_modules_index()
     tree = Tree(target)
     languages, frameworks, matched_ids = [], [], set()
@@ -690,6 +690,8 @@ def detect_inventory(target: Path, mode: str = "standard") -> dict:
     languages = [x for x in languages if x["id"] not in excluded_langs]
 
     entrypoints = detect_entrypoints(target, tree)
+    hotspots = compute_hotspots(tree, entrypoints) if hotspots else {
+        "files": [], "scored": 0, "considered": 0, "truncated": False}
     probes = {}
     llm_file = code_probe(tree, r"\b(openai|anthropic|langchain|llama_index|google\.generativeai|cohere|mistralai|ollama|llm)\b|chat/completions|prompt\s*=", exts=PROBE_EXTS)
     if llm_file:
@@ -746,6 +748,7 @@ def detect_inventory(target: Path, mode: str = "standard") -> dict:
     for item in index.get("finish", []):
         add(item["path"], item.get("why", "always finish with this"))
 
+    component_hotspots = hotspot_component_scores(hotspots["files"])
     inventory = {
         "schema": INVENTORY_ID,
         "generated": iso_now(),
@@ -774,12 +777,19 @@ def detect_inventory(target: Path, mode: str = "standard") -> dict:
         "trust_boundaries": detect_trust_boundaries(tree),
         "unknowns": detect_unknowns(tree, languages, frameworks),
         "components": [{"path": d, "files": sum(1 for f in tree.files if f.startswith(d + "/")),
-                        "risk": component_risk(d, tree.files)}
+                        "risk": component_risk(d, tree.files),
+                        "hotspot": component_hotspots.get(d, 0)}
                        for d in sorted(tree.dirs) if "/" not in d][:60],
+        "hotspots": hotspots["files"],
+        "hotspot_stats": {"scored": hotspots["scored"], "considered": hotspots["considered"],
+                          "kept": len(hotspots["files"]), "truncated": hotspots["truncated"]},
         "warnings": [],
     }
     if tree.truncated:
         inventory["warnings"].append("file walk truncated (repository too large); coverage must be risk-ranked, not exhaustive")
+    elif hotspots["truncated"]:
+        inventory["warnings"].append("hotspot ranking stopped after %d code files; files past that point are unranked"
+                                     % HOTSPOT_MAX_FILES)
     if not inventory["entrypoints"]["files"] and not inventory["entrypoints"]["routes"]:
         inventory["warnings"].append("no obvious entry points detected; enumerate routes manually (see 01-recon-inventory.md)")
     if not inventory["git"]["is_git"]:
@@ -833,6 +843,213 @@ def detect_entrypoints(target: Path, tree: Tree) -> dict:
         if r["file"] not in files:
             files.append(r["file"])
     return {"files": files[:60], "routes": routes[:800], "route_hints_scanned": scanned}
+
+
+# ---------------------------------------------------------------------------
+# hotspot ranking: a deterministic "read these files first" list for large repositories
+# ---------------------------------------------------------------------------
+
+HOTSPOT_EXTS = {"py", "js", "jsx", "ts", "tsx", "mjs", "cjs", "vue", "svelte", "php", "phtml", "inc", "rb",
+                "erb", "java", "kt", "kts", "scala", "cs", "go", "rs", "c", "h", "cc", "cpp", "cxx", "hpp",
+                "swift", "dart", "ex", "exs", "pl", "pm", "lua", "sh", "bash", "ps1"}
+HOTSPOT_MAX_FILES = 8000
+HOTSPOT_MAX_BYTES = 1_000_000
+HOTSPOT_KEEP = 50
+HOTSPOT_COVERAGE_ROWS = 10
+# Sinks that usually mean code execution, injection or deserialisation weigh most; hygiene sinks least.
+HOTSPOT_SINK_HIGH = {
+    "eval", "assert", "unserialize", "pickle.loads", "yaml.load", "shell_exec", "system", "popen", "proc_open",
+    "os.system", "child_process", "runtime-exec", "dynamic-include", "py-shell-true", "py-exec", "js-code-exec",
+    "go-exec", "php-exec", "sql-string-build", "nosql-operator-injection", "ssti", "xxe", "unsafe-deserialization",
+    "php-variable-injection", "ldap-injection", "jwt-alg-none",
+}
+HOTSPOT_SINK_LOW = {"weak-hash", "weak-random", "rust-unsafe", "llm-tool-agency"}
+HOTSPOT_SINK_CAP = 45
+# (signal, regex, points per matching line, max lines counted)
+HOTSPOT_SIGNALS = [
+    ("auth", re.compile(
+        r"\b(?:login|logout|authenticat\w*|authori[sz]\w*|is_?admin|has_?role|has_?permission|permission_required|"
+        r"login_required|PreAuthorize|Authorize\]|session_start|password_verify|check_password|passport\.|csrf)\b|"
+        r"\$_SESSION|\b(?:req|request)\.session\b|\bjwt\.(?:sign|verify)\b|middleware\s*\(\s*['\"]auth", re.I), 2, 6),
+    ("crypto", re.compile(
+        r"\b(?:password_hash|bcrypt|argon2\w*|scrypt|pbkdf2\w*|hashlib\.\w+|hmac|openssl_\w+|random_bytes|"
+        r"SecureRandom|createCipher\w*|createHash|randomBytes|secrets\.token_\w+|Cipher\.getInstance|AES|RSA)\b|"
+        r"crypto\.subtle", re.I), 2, 5),
+    ("db", re.compile(
+        r"\b(?:SELECT\s.+\sFROM|INSERT\s+INTO|UPDATE\s+\w+\s+SET|DELETE\s+FROM)\b|->(?:query|prepare|exec)\s*\(|"
+        r"\b(?:cursor|execute|executemany|createQuery|createNativeQuery|whereRaw|selectRaw)\s*\(|\bDB::|"
+        r"\b(?:knex|sequelize|prisma|mongoose|EntityManager|SqlCommand)\b|\bdb\.(?:Query|Exec|QueryRow)\s*\(", re.I), 2, 5),
+    ("upload", re.compile(
+        r"\$_FILES|\bmove_uploaded_file\b|\bmulter\b|\brequest\.files\b|\breq\.files?\b|\bUploadedFile\b|"
+        r"\bMultipartFile\b|\bIFormFile\b|\bFormFile\s*\(|\bupload_to\b|\bFileStorage\b|\bbusboy\b|\bformidable\b"), 4, 4),
+    ("input", re.compile(
+        r"\$_(?:GET|POST|REQUEST|COOKIE|SERVER)\b|\breq\.(?:body|query|params|headers|cookies)\b|"
+        r"\brequest\.(?:args|form|values|json|GET|POST|data|query_params|cookies|headers)\b|"
+        r"\bgetParameter\s*\(|\bFormValue\s*\(|\bparams\[", re.I), 1, 6),
+]
+
+
+def hotspot_risk(score: int) -> str:
+    # Calibrated on evals/seeded: two execution-class sinks plus request input land in "critical".
+    if score >= 25:
+        return "critical"
+    if score >= 12:
+        return "high"
+    if score >= 5:
+        return "medium"
+    return "low"
+
+
+def score_hotspot_text(rel: str, text: str, routes: int = 0, entrypoint: bool = False) -> dict:
+    """Score one file. Pure function of (path, text, route count): same input, same score, on every platform."""
+    ext = rel.rsplit(".", 1)[-1].lower() if "." in rel else ""
+    line_starts = None
+
+    def count_lines(rx, cap: int) -> int:
+        # Lines (of at most 4000 chars) on which the rule matches, counted only up to the cap since points
+        # stop there. Jump from whole-text match to match and confirm each on its own line, instead of
+        # running every rule on every line: same count, a fraction of the regex calls on large repositories.
+        nonlocal line_starts
+        n, pos, size = 0, 0, len(text)
+        while n < cap and pos < size:
+            m = rx.search(text, pos)
+            if not m:
+                break
+            if line_starts is None:
+                line_starts = [0] + [i + 1 for i, ch in enumerate(text) if ch == "\n"]
+            idx = bisect.bisect_right(line_starts, m.start()) - 1
+            start = line_starts[idx]
+            end = line_starts[idx + 1] - 1 if idx + 1 < len(line_starts) else size
+            line = text[start:end].rstrip("\r")
+            if len(line) <= 4000 and rx.search(line):
+                n += 1
+            pos = end + 1
+        return n
+
+    sink_lines = Counter()
+    signal_lines = Counter()
+    for name, rx in DANGEROUS_SINKS:
+        allowed = SINK_LANG.get(name)
+        if allowed is not None and ext not in allowed:
+            continue
+        n = count_lines(rx, 3)
+        if n:
+            sink_lines[name] = n
+    for name, rx, _pts, cap in HOTSPOT_SIGNALS:
+        n = count_lines(rx, cap)
+        if n:
+            signal_lines[name] = n
+
+    def sink_weight(name: str) -> int:
+        return 6 if name in HOTSPOT_SINK_HIGH else (1 if name in HOTSPOT_SINK_LOW else 3)
+
+    breakdown = OrderedDict()
+    breakdown["sinks"] = min(HOTSPOT_SINK_CAP, sum(min(n, 3) * sink_weight(s) for s, n in sink_lines.items()))
+    breakdown["routes"] = min(routes, 10) * 3 + (4 if entrypoint else 0)
+    for name, _rx, pts, cap in HOTSPOT_SIGNALS:
+        breakdown[name] = min(signal_lines[name], cap) * pts
+    content = sum(breakdown.values())
+    if content <= 0:
+        return {}
+    path_rank = risk_rank(rel)
+    breakdown["path"] = {"critical": 5, "high": 2}.get(path_rank, 0)
+    score = sum(breakdown.values())
+    test_path = is_test_path(rel)
+    if test_path:
+        score //= 3
+    top_sinks = sorted(sink_lines, key=lambda s: (-sink_weight(s), -sink_lines[s], s))[:5]
+    return {
+        "path": rel, "score": score, "risk": hotspot_risk(score),
+        "breakdown": dict(breakdown),
+        "signals": {"sink_lines": sum(sink_lines.values()), "routes": routes, "entrypoint": entrypoint,
+                    **{name: signal_lines[name] for name, _rx, _p, _c in HOTSPOT_SIGNALS}},
+        "sinks": top_sinks, "test_path": test_path,
+    }
+
+
+def compute_hotspots(tree: Tree, entrypoints: dict, keep: int = HOTSPOT_KEEP) -> dict:
+    """Rank code files by native risk signals so an agent spends its context window on the riskiest first.
+
+    Hypotheses only: a high score says "read this early", never "this is vulnerable".
+    """
+    route_counts = Counter(r["file"] for r in entrypoints.get("routes", []))
+    entry_files = set(entrypoints.get("files", []))
+    jobs, truncated = [], False
+    for rel in tree.files:
+        ext = rel.rsplit(".", 1)[-1].lower() if "." in rel else ""
+        if ext not in HOTSPOT_EXTS or re.search(r"\.min\.(?:js|css)$|\.bundle\.js$", rel, re.I):
+            continue
+        if len(jobs) >= HOTSPOT_MAX_FILES:
+            truncated = True
+            break
+        try:
+            if (tree.root / rel).stat().st_size > HOTSPOT_MAX_BYTES:
+                continue
+        except OSError:
+            continue
+        jobs.append((str(tree.root), rel, route_counts.get(rel, 0), rel in entry_files))
+    results = None
+    workers = min(os.cpu_count() or 1, 8)
+    if len(jobs) >= HOTSPOT_PARALLEL_MIN and workers > 1:
+        # Regex scoring is CPU-bound and per-file independent; the final sort makes the order deterministic
+        # whatever the scheduling. Any failure to start processes (sandbox, frozen build) falls back to serial.
+        try:
+            from concurrent.futures import ProcessPoolExecutor
+            with ProcessPoolExecutor(max_workers=workers) as pool:
+                results = list(pool.map(_score_hotspot_job, jobs, chunksize=64))
+        except Exception:
+            results = None
+    if results is None:
+        results = [_score_hotspot_job(j) for j in jobs]
+    considered = sum(1 for r in results if r is not None)
+    scored = [r for r in results if r]
+    scored.sort(key=lambda r: (-r["score"], r["path"]))
+    return {"files": scored[:keep], "scored": len(scored), "considered": considered,
+            "truncated": truncated or tree.truncated}
+
+
+HOTSPOT_PARALLEL_MIN = 400
+
+
+def _score_hotspot_job(job):
+    """Worker: None = not a readable text file, {} = no signal, else the scored row. Top-level for pickling."""
+    root, rel, routes, entrypoint = job
+    path = Path(root) / rel
+    if not is_text_file(path):
+        return None
+    text = read_text(path, limit=HOTSPOT_MAX_BYTES)
+    if text and text.count("\n") < len(text) // 2000:   # minified / generated single-line blob
+        return {}
+    return score_hotspot_text(rel, text, routes, entrypoint)
+
+
+def hotspot_component_scores(hotspots) -> dict:
+    """Top-level directory -> highest hotspot score inside it."""
+    best = {}
+    for h in hotspots or []:
+        top = h["path"].split("/", 1)[0] if "/" in h["path"] else ""
+        if top and h["score"] > best.get(top, 0):
+            best[top] = h["score"]
+    return best
+
+
+def hotspot_review_state(inv: dict, cov: dict, limit: int = 10) -> dict:
+    """Hotspots from inventory.json, each matched to its most specific coverage.json row."""
+    rows = [c for c in (cov or {}).get("components") or [] if isinstance(c, dict)]
+    keyed = sorted(((coverage_key(c.get("path")), c) for c in rows), key=lambda kc: -len(kc[0]))
+    out_rows, unreviewed = [], 0
+    for h in (inv or {}).get("hotspots") or []:
+        k = coverage_key(h.get("path"))
+        row = next((c for key, c in keyed if key and (k == key or k.startswith(key + "/"))), None)
+        status = normalize_coverage_status(row.get("status")) if row else ""
+        reviewed = status in ("full", "skimmed", "out-of-scope")
+        if not reviewed:
+            unreviewed += 1
+        out_rows.append({"path": h["path"], "score": h["score"], "risk": h.get("risk"), "sinks": h.get("sinks", []),
+                         "status": status or "not-reviewed", "ledger_row": row.get("path") if row else None,
+                         "reviewed": reviewed})
+    todo = [r for r in out_rows if not r["reviewed"]]
+    return {"total": len(out_rows), "unreviewed": unreviewed, "top_unreviewed": todo[:limit]}
 
 
 def detect_data_stores(tree: Tree) -> list:
@@ -1073,6 +1290,33 @@ def module_rows(inventory: dict) -> list:
     return inventory.get("modules", [])
 
 
+def render_hotspots_md(inv: dict, limit: int = 25) -> list:
+    hotspots = inv.get("hotspots") or []
+    stats = inv.get("hotspot_stats") or {}
+    lines = ["## Hotspots (read these first)", ""]
+    if not hotspots:
+        lines += ["No code file matched the hotspot signals. Start from the entry points above.", ""]
+        return lines
+    lines.append("Deterministic ranking of %d scored file(s) out of %d code file(s) by native signals: dangerous sinks, "
+                 "routes/entry points, auth/session, crypto, database, uploads and request input. A score means "
+                 "\"read early\", never \"vulnerable\". Full breakdown in `inventory.json` (`hotspots`)."
+                 % (stats.get("scored", len(hotspots)), stats.get("considered", 0)))
+    lines.append("")
+    lines.append("| # | File | Score | Risk | Sinks | Routes | Auth | Crypto | DB | Upload | Input |")
+    lines.append("|---|---|---|---|---|---|---|---|---|---|---|")
+    for i, h in enumerate(hotspots[:limit], 1):
+        s = h.get("signals", {})
+        sinks = ", ".join(h.get("sinks") or []) or "-"
+        lines.append("| %d | `%s`%s | %d | %s | %s | %s | %d | %d | %d | %d | %d |" % (
+            i, h["path"], " (test)" if h.get("test_path") else "", h["score"], h.get("risk", "-"), sinks,
+            ("%d%s" % (s.get("routes", 0), " +entry" if s.get("entrypoint") else "")),
+            s.get("auth", 0), s.get("crypto", 0), s.get("db", 0), s.get("upload", 0), s.get("input", 0)))
+    if len(hotspots) > limit:
+        lines += ["", "_%d more hotspots in `inventory.json`._" % (len(hotspots) - limit)]
+    lines.append("")
+    return lines
+
+
 def render_inventory_md(inv: dict) -> str:
     lines = []
     lines.append("# Inventory — %s" % Path(inv["target"]).name)
@@ -1129,6 +1373,7 @@ def render_inventory_md(inv: dict) -> str:
     else:
         lines.append("No route definitions matched the built-in extractors. Enumerate routes with the framework CLI or `01-recon-inventory.md`.")
         lines.append("")
+    lines += render_hotspots_md(inv)
     lines.append("## Data stores / trust boundaries")
     lines.append("")
     lines.append("- Data stores: " + (", ".join(inv.get("data_stores") or []) or "none detected"))
@@ -1167,7 +1412,7 @@ def render_inventory_md(inv: dict) -> str:
     lines.append("## Next")
     lines.append("")
     lines.append("1. Run `audit.py scan` (offline: `--offline`) and read `raw/`.")
-    lines.append("2. Read the modules above, then start with the highest-risk entry point.")
+    lines.append("2. Read the modules above, then start with the top hotspot and the highest-risk entry point.")
     lines.append("3. Record every candidate with `audit.py new-finding` as you go.")
     return "\n".join(lines) + "\n"
 
@@ -1230,26 +1475,54 @@ def coverage_component(path, kind="component", entry_points="-", risk="medium", 
             "status": status, "reason": "", "reviewer": "", "pass": "", "notes": notes, "updated": ""}
 
 
+def hotspot_note(h: dict) -> str:
+    sinks = ", ".join((h.get("sinks") or [])[:3])
+    return "hotspot score %d%s" % (h["score"], ("; sinks: " + sinks) if sinks else "")
+
+
 def coverage_rows_from_inventory(inv: dict) -> list:
     rows = []
     route_counts = Counter(r["file"] for r in inv["entrypoints"]["routes"])
+    hot = {h["path"]: h for h in inv.get("hotspots") or []}
+    # The highest-scoring files get their own rows so the ledger says whether they were read.
+    for h in (inv.get("hotspots") or [])[:HOTSPOT_COVERAGE_ROWS]:
+        if h.get("test_path") or h.get("risk") == "low":
+            continue
+        row = coverage_component(h["path"], "hotspot", route_counts.get(h["path"], "-"),
+                                 min(h["risk"], risk_rank(h["path"]), key=lambda r: RANK_ORDER.get(r, 9)),
+                                 hotspot_note(h))
+        row["hotspot"] = h["score"]
+        rows.append(row)
     for f in inv["entrypoints"]["files"][:12]:
-        rows.append(coverage_component(f, "entry-point", route_counts.get(f, "-"), risk_rank(f),
-                                       "entry point; review auth/input/output first"))
+        row = coverage_component(f, "entry-point", route_counts.get(f, "-"), risk_rank(f),
+                                 "entry point; review auth/input/output first")
+        if f in hot:
+            row["hotspot"] = hot[f]["score"]
+        rows.append(row)
     for f in inv.get("root_files", [])[:12]:
         if "/" in f:
             continue
-        rows.append(coverage_component(f, "root-file", route_counts.get(f, "-"), risk_rank(f), "root-level file"))
+        row = coverage_component(f, "root-file", route_counts.get(f, "-"), risk_rank(f), "root-level file")
+        if f in hot:
+            row["hotspot"] = hot[f]["score"]
+        rows.append(row)
     for db in inv.get("databases", []) or []:
         rows.append(coverage_component("database: " + db.get("label", db.get("id", "?")), "database", "-", "critical",
                                        "schema, migrations, queries, config, caching, security"))
     for c in inv.get("components", []):
         if c["files"] < 2:
             continue
-        rows.append(coverage_component(c["path"] + "/", "component", route_counts.get(c["path"], "-"),
-                                       c.get("risk", risk_rank(c["path"])), "%d files" % c["files"]))
+        row = coverage_component(c["path"] + "/", "component", route_counts.get(c["path"], "-"),
+                                 c.get("risk", risk_rank(c["path"])), "%d files" % c["files"])
+        if c.get("hotspot"):
+            row["hotspot"] = c["hotspot"]
+            row["notes"] += "; top hotspot score %d" % c["hotspot"]
+        rows.append(row)
     out, seen = [], set()
-    for row in sorted(rows, key=lambda r: (RANK_ORDER.get(r["risk"], 9),
+    # Within a risk rank, the highest hotspot score comes first (the file before the directory that
+    # inherits its score), then the most routes.
+    for row in sorted(rows, key=lambda r: (RANK_ORDER.get(r["risk"], 9), -int(r.get("hotspot") or 0),
+                                           0 if r["kind"] == "hotspot" else 1,
                                            -int(re.sub(r"\D", "", r["entry_points"]) or 0), r["path"])):
         if coverage_key(row["path"]) in seen:
             continue
@@ -1595,6 +1868,11 @@ def cmd_detect(args) -> int:
     print("Modules to load:")
     for m in inv["modules"]:
         print("  - %s  (%s)" % (m["display"], m["why"]))
+    if inv.get("hotspots"):
+        print("Hotspots (read first; %d scored of %d code files):" % (
+            inv["hotspot_stats"]["scored"], inv["hotspot_stats"]["considered"]))
+        for h in inv["hotspots"][:5]:
+            print("  %3d  %s%s" % (h["score"], h["path"], ("  [" + ", ".join(h["sinks"][:3]) + "]") if h["sinks"] else ""))
     if args.write:
         print("Wrote: %s" % (out / "inventory.json"))
         print("Wrote: %s" % (out / "inventory.md"))
@@ -1605,7 +1883,7 @@ def cmd_detect(args) -> int:
 
 def cmd_modules(args) -> int:
     target = resolve_target(args)
-    inv = detect_inventory(target, args.mode)
+    inv = detect_inventory(target, args.mode, hotspots=False)  # fast path: no per-file scoring
     if args.json:
         print(json.dumps({"target": inv["target"], "languages": inv["languages"],
                           "frameworks": inv["frameworks"], "databases": inv.get("databases", []),
@@ -6203,6 +6481,10 @@ def cmd_status(args) -> int:
         next_steps.append("show the tool plan (`audit.py scan --plan`), ask the owner, then run --native-only or --run --tools <ids>")
     if inv.get("databases") and not db:
         next_steps.append("run `audit.py db` for database design/migration/query/cache candidates")
+    hot_state = hotspot_review_state(inv, load_coverage(out) or {})
+    if hot_state["top_unreviewed"]:
+        next_steps.append("read the top unreviewed hotspot(s) first, then mark them with `audit.py coverage --set`: " +
+                          ", ".join("%s (%d)" % (h["path"], h["score"]) for h in hot_state["top_unreviewed"][:3]))
     for f in scan.get("failed", []) or []:
         hint = {"timeout": "raise it with --tool-timeout %s=SECONDS" % f.get("tool"),
                 "missing-config": "add the tool's config or record the gap",
@@ -6246,6 +6528,7 @@ def cmd_status(args) -> int:
         "verdict": val.get("verdict", "PASS" if not val["errors"] else "FAIL"),
         "errors": val["errors"], "warnings": val["warnings"],
         "coverage": cov_counts,
+        "hotspots": hot_state,
         "rejected": len([r for r in (data.get("rejected") or []) if isinstance(r, dict)]),
         "tools_ran": len(tools_ran), "scanner_files": scan.get("files", 0),
         "tools": {"approved": consent.get("approved", []), "declined": consent.get("declined", []),
@@ -6266,6 +6549,11 @@ def cmd_status(args) -> int:
     print("Validation: %d error(s), %d warning(s)%s" % (
         len(val["errors"]), len(val["warnings"]), " - FAIL" if val["errors"] else ""))
     print("Coverage: %d reviewed row(s), %d not reviewed" % (reviewed, not_reviewed))
+    if hot_state["total"]:
+        print("Hotspots: %d of %d ranked file(s) not reviewed%s" % (
+            hot_state["unreviewed"], hot_state["total"],
+            ("; top: " + ", ".join("%s (%d)" % (h["path"], h["score"]) for h in hot_state["top_unreviewed"][:3]))
+            if hot_state["top_unreviewed"] else ""))
     print("Scanners: %d tool(s) with output, %d file(s) swept" % (len(tools_ran), scan.get("files", 0)))
     if consent:
         print("Tool consent: %d approved, %d declined" % (len(consent.get("approved") or []), len(consent.get("declined") or [])))

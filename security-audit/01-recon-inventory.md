@@ -7,6 +7,26 @@ Fast path (recommended): `python3 security-audit/tooling/audit.py detect <target
 trust boundaries, risky files and CI/CD. Verify its guesses before relying on them; the manual probes
 below cover what the detector cannot see (business context, deployed config, undocumented routes).
 
+**Hotspots.** `detect` also scores every code file (up to 8,000 files of up to 1 MB each; minified bundles
+are skipped) and writes the top 50 to `inventory.json` → `hotspots`, with a 25-row table in `inventory.md`.
+Each score is the sum of a visible `breakdown`:
+
+| Signal | Points | Cap |
+|---|---|---|
+| Dangerous sinks (`raw/grep-dangerous-sinks.txt` rules) | 6 execution/injection/deserialisation, 3 other, 1 hygiene (weak hash/random…); max 3 lines per rule | 45 |
+| Routes defined in the file / framework entry point | 3 per route (max 10) + 4 | 34 |
+| Auth / session / CSRF | 2 per line | 12 |
+| Crypto / password hashing | 2 per line | 10 |
+| Database access | 2 per line | 10 |
+| File upload handling | 4 per line | 16 |
+| Request input (`$_GET`, `req.body`, `request.args`…) | 1 per line | 6 |
+| Path keyword (`risk_rank`: auth, admin, payment, upload… / controller, handler…) | +5 / +2 | — |
+
+Files under test/fixture/example paths keep a third of their score. Bands: ≥25 critical, ≥12 high,
+≥5 medium, otherwise low. The same tree always gives the same ranking. A score says "read this early",
+never "this is vulnerable"; every candidate still goes through TRACE and REFUTE. `audit.py modules` skips
+the scoring pass to stay fast.
+
 ## 1. Stack fingerprint
 ```bash
 git -C . rev-parse --is-inside-work-tree && git log --oneline | head -20   # history depth, authors
@@ -43,6 +63,6 @@ git log --all --diff-filter=D --name-only --format= | grep -Ei '\.(env|pem|key|s
 Web-root exposure: anything under public/ that is not meant to be public (backups, dumps, `.git`, `composer.lock`, `storage/logs`, `vendor/`, test/debug scripts, `install/`, `setup/`, `phpmyadmin`).
 
 ## 5. Output
-`inventory.md` with: stack table, entry-point table, trust-boundary list, asset list, risk-ranked component list
-(feeds the coverage ledger). `audit.py detect --write` generates the skeleton; add the business context,
+`inventory.md` with: stack table, entry-point table, hotspot table, trust-boundary list, asset list,
+risk-ranked component list (feeds the coverage ledger; the top hotspots become their own ledger rows). `audit.py detect --write` generates the skeleton; add the business context,
 deployed architecture and open questions it cannot infer, then update `coverage.md` before deep-diving.
