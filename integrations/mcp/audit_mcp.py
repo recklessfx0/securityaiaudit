@@ -24,7 +24,7 @@ import sys
 from pathlib import Path
 
 SERVER_NAME = "security-audit"
-SERVER_VERSION = "2.5.0"  # kept equal to audit.py VERSION (check-pack.py enforces it)
+SERVER_VERSION = "2.6.0"  # kept equal to audit.py VERSION (check-pack.py enforces it)
 PROTOCOL_VERSIONS = ["2025-06-18", "2025-03-26", "2024-11-05"]
 DEFAULT_TIMEOUT = 900
 

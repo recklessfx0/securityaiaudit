@@ -22,7 +22,7 @@ from collections import Counter, OrderedDict
 from datetime import datetime, timezone
 from pathlib import Path
 
-VERSION = "2.5.0"  # keep integrations/mcp/audit_mcp.py SERVER_VERSION equal (check-pack.py)
+VERSION = "2.6.0"  # keep integrations/mcp/audit_mcp.py SERVER_VERSION equal (check-pack.py)
 SCHEMA_ID = "security-audit-findings/2"
 INVENTORY_ID = "security-audit-inventory/1"
 STATE_FILE = ".audit-state.json"
