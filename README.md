@@ -514,7 +514,9 @@ This helps catch "rules file backdoor" attacks before they reach your agents.
 | `audit.py learn <target> --report --dry-run` | Show prefilled upstream issue links; never posts without `--yes`. |
 | `audit.py selftest` | Run the toolkit's own test suite. |
 
-On Windows use `security-audit\tooling\audit.cmd <command>`. `audit.py` uses only the Python standard library
+On Windows use `security-audit\tooling\audit.cmd <command>`. It tries `py -3`, `python3` and `python` on `PATH`,
+then the newest python.org install under `%LOCALAPPDATA%\Programs\Python` or `%ProgramFiles%` (for machines where
+the Microsoft Store `python.exe` alias shadows a real install). `audit.py` uses only the Python standard library
 and never installs software.
 
 ## Audit modes
