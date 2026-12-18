@@ -386,8 +386,9 @@ gh api repos/OWNER/REPO/code-scanning/sarifs \
 ```
 
 Or let CI do it: copy [`integrations/github-actions/security-audit.yml`](integrations/github-actions/security-audit.yml)
-to `.github/workflows/`. It runs the composite action (`uses: recklessfx0/securityaiaudit@<sha>`): `init` if
-needed, `scan --native-only`, offline `deps`, `validate` and `render`, then uploads `findings.sarif` with
+to `.github/workflows/`. It runs the composite action (`uses: recklessfx0/securityaiaudit@<sha>`): a `doctor`
+pre-flight, `init` if needed, `scan --native-only`, offline `deps`, `validate` and `render` (with the
+self-contained `REPORT.html` unless `html: false`), then uploads `findings.sarif` with
 `github/codeql-action/upload-sarif` and keeps the report as an artifact. No network, no external scanners, no
 secrets. Only the evidence-gated findings in a committed `findings.json` become alerts; native sweep hits stay
 hypotheses in the artifact. Inputs: `path`, `mode`, `deps`, `strict`, `html`; outputs: `sarif`, `report-dir`,

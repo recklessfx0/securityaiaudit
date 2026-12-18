@@ -77,5 +77,5 @@ jobs:
           REPORT: ${{ steps.audit.outputs.report-dir }}
           FINDINGS: ${{ steps.audit.outputs.findings }}
         run: |
-          test -f "$SARIF" && test -f "$REPORT/REPORT.md" && test "$FINDINGS" = "0"
+          test -f "$SARIF" && test -f "$REPORT/REPORT.md" && test -f "$REPORT/REPORT.html" && test "$FINDINGS" = "0"
           python -c 'import json,sys; d=json.load(open(sys.argv[1])); assert d["version"]=="2.1.0", d' "$SARIF"
