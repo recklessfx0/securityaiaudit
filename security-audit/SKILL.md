@@ -19,12 +19,18 @@ next. Use it instead of inventing file formats.
 `integrations/mcp/audit_mcp.py` (same commands, same consent rules). All of them point back to this file, so the workflow stays
 identical across harnesses.
 
+Paths written as `security-audit/…` in this pack mean the folder that holds this SKILL.md. After
+`npx skills add`, that folder is `.claude/skills/security-audit/` (Claude Code), `.agents/skills/security-audit/`
+(Codex, Cursor, Gemini CLI and others) or the same under your home directory with `-g`.
+
 ```bash
 # project install (run from the project root)
 AUDIT="python3 security-audit/tooling/audit.py"
 # Windows: security-audit\tooling\audit.cmd modules .   (finds py -3 / python3 / python)
 # global install (replace with the pack path you found)
 AUDIT="python3 ~/.claude/security-audit/tooling/audit.py"
+# installed with `npx skills add recklessfx0/securityaiaudit`: the pack is the folder holding this SKILL.md
+AUDIT="python3 .claude/skills/security-audit/tooling/audit.py"   # or .agents/skills/…, ~/.claude/skills/…
 # Windows without python3: use `py -3` or the Python launcher your environment provides
 ```
 

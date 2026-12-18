@@ -5,6 +5,7 @@ different coding agents without duplicating (and drifting) the audit logic.
 
 | Harness | What to install / read | Notes |
 |---|---|---|
+| **Any skills-capable agent** | `npx skills add recklessfx0/securityaiaudit` | Installs the self-contained `security-audit/` pack as one skill (`.claude/skills/` or `.agents/skills/`). No slash command or `AGENTS.md` block; use the installers for those. |
 | **Claude Code** | `./INSTALL.sh <project>` or `./INSTALL.ps1 <project>` | Installs `.claude/skills/security-audit` and `/security-audit`; supports subagent separation via `DELEGATION.md` and optional `.mcp.json`. |
 | **OpenAI Codex** | Read root `AGENTS.md`, then `security-audit/SKILL.md` | Codex already uses `AGENTS.md`; no extra file is needed. `integrations/codex/README.md` explains the entry point. |
 | **Cursor** | Copy `integrations/cursor/security-audit.mdc` to `<project>/.cursor/rules/security-audit.mdc` | Cursor project rules are Markdown/MDC; can also connect `audit_mcp.py` via `.cursor/mcp.json`. |
