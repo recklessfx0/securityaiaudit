@@ -516,6 +516,7 @@ security-audit-report/            # git-ignored by the installer; may contain se
 ├── coverage.md                   # rendered ledger: reviewed / skimmed / not reviewed + ASVS matrix
 ├── inventory.md / .json          # stack, entry points, routes, hotspot ranking, risky files
 ├── threat-model.md               # STRIDE model (standard / deep)
+├── questions.md                  # owner intake: auth, tenancy, scope, deployment, compliance (standard / deep)
 ├── deps-inventory.json           # dependencies parsed from lockfiles
 ├── vuln-audit.md / .json         # known CVEs + upgrade plan (after deps --online)
 ├── db-audit.md / .json           # database candidates
