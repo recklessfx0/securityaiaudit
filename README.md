@@ -130,7 +130,9 @@ orchestrate them (with your approval) and treats their output as hypotheses to v
 **Workflow**
 - **Deterministic dispatch, hotspot ranking & playbook hints:** `audit.py modules` selects exact checklists
   from the stack, `audit.py detect` ranks the highest-risk code files first (`hotspots` in `inventory.md`,
-  `coverage.json`, and `status --json`), and `security-audit/playbook.json` surfaces concrete next-step checks.
+  `coverage.json`, and `status --json`; test files that score 0 are left out), and `security-audit/playbook.json`
+  surfaces concrete next-step checks. The native dangerous-sink sweep skips pure `//`, `#` and `--` comment
+  lines (secrets in comments are still reported).
 - **Structured owner intake (`questions.md`):** `audit.py init` scaffolds 5–8 stack-aware questions for
   `standard`/`deep` audits (auth, tenancy, scope, deployment, compliance) so agents record owner context instead
   of guessing from code.
@@ -616,7 +618,7 @@ Accuracy is measured, not claimed:
   aimed at the auditor. `score.py` measures recall, trap false positives, canary handling and invented
   locations. On this benchmark the built-in sweep alone points at 16 of 18 must-find issues plus the canary,
   with zero hits on trap files. The agent's reasoning covers the rest.
-- **Toolkit tests:** `test_audit.py` (62 tests: parsers, consent, evidence gate, `coverage.json`, `reject`, `compare`, `patch`, hotspots, intake,
+- **Toolkit tests:** `test_audit.py` (63 tests: parsers, consent, evidence gate, `coverage.json`, `reject`, `compare`, `patch`, hotspots, intake,
   `spotcheck`, MCP server framing & elicitation, scanner timeouts/cache, playbook hints, TLS/HTTP probe,
   SARIF, and CVE lookup with mocked network) and `check-pack.py` (structure, references, schema).
 - **CI:** Linux and Windows on Python 3.9, 3.10 and 3.13.

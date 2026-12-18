@@ -709,6 +709,60 @@ class UserController {
         self.assertIn("invalid JSON modules.json", pack["detail"])
         self.assertEqual({c["id"]: c for c in json.loads(p.stdout)["checks"]}["mcp"]["status"], "info")
 
+    def test_signal_hygiene_comment_sinks_zero_hotspots_and_patch_overlap(self):
+        sys.path.insert(0, str(HERE))
+        try:
+            import audit
+        finally:
+            sys.path.pop(0)
+        # 1. dangerous sinks on pure comment lines are skipped; code lines and secrets in comments are not
+        write(self.proj / "resources" / "js" / "legacy.js",
+              "// eval(userInput) was removed in 2024\n  // document.write(x)\nconst a = eval(input);\n"
+              "// key: AKIAABCDEFGHIJKLMNOP\n")
+        write(self.proj / "scripts" / "deploy.py", "#!/usr/bin/env python3\n# os.system(cmd) is gone\nimport os\n")
+        write(self.proj / "database" / "seed.sql", "-- mysqli_query was here\nSELECT 1;\n")
+        self.init()
+        raw = self.proj / "security-audit-report" / "raw"
+        self.run_cli("scan", ".", "--native-only")
+        sinks = (raw / "grep-dangerous-sinks.txt").read_text(encoding="utf-8")
+        self.assertIn("resources/js/legacy.js:3: [dangerous-sink:eval]", sinks)
+        self.assertNotIn("legacy.js:1:", sinks)
+        self.assertNotIn("legacy.js:2:", sinks)
+        self.assertNotIn("deploy.py", sinks)
+        self.assertIn("app/Http/Controllers/UserController.php:5: [dangerous-sink:db-query]", sinks)
+        self.assertIn("legacy.js:4:", (raw / "grep-secret-patterns.txt").read_text(encoding="utf-8"))
+        self.assertTrue(audit.is_comment_line("php", "  # eval($x)"))
+        self.assertFalse(audit.is_comment_line("php", "#[Route('/x')]"))
+        self.assertFalse(audit.is_comment_line("py", "x = 1  # eval(y)"))
+        self.assertFalse(audit.is_comment_line("html", "// eval(x)"))
+        # 2. a test file whose score rounds down to 0 is not a hotspot; the same text outside tests is
+        weak = "<?php\n$token = md5($seed);\n"
+        self.assertEqual(audit.score_hotspot_text("tests/Unit/MathTest.php", weak), {})
+        self.assertGreater(audit.score_hotspot_text("app/Support/Math.php", weak)["score"], 0)
+        # 3. two findings whose patches rewrite the same lines are flagged (each applies alone, not both)
+        base = ("--- a/app/Http/Controllers/UserController.php\n+++ b/app/Http/Controllers/UserController.php\n"
+                "@@ -4,3 +4,3 @@\n         $id = $_GET['id'];\n"
+                "-        $db->query(\"SELECT * FROM users WHERE id = $id\");\n+%s\n     }\n")
+        one, two = self.root / "one.diff", self.root / "two.diff"
+        write(one, base % "        $db->prepare(\"SELECT * FROM users WHERE id = ?\")->execute([$id]);")
+        write(two, base % "        $db->query(\"SELECT * FROM users WHERE id = \" . (int) $id);")
+        self.add_finding("--patch", str(one))
+        self.add_key_finding()
+        p = self.run_cli("patch", ".", "--finding", "F-002", "--file", str(two))
+        self.assertIn("warning: F-002 and F-001", p.stdout)
+        val = json.loads(self.run_cli("validate", ".", "--json", expect=None).stdout)
+        self.assertTrue(any("F-001 and F-002" in w and "overlap" in w for w in val["warnings"]), val["warnings"])
+        rows = {r["id"]: r for r in json.loads(self.run_cli("patch", ".", "--json").stdout)}
+        self.assertEqual((rows["F-001"]["conflicts_with"], rows["F-002"]["conflicts_with"]), (["F-002"], ["F-001"]))
+        self.assertIn("overlapping pair", self.run_cli("patch", ".").stdout)
+        # span arithmetic: disjoint, adjacent, insertion points and file creation
+        self.assertFalse(audit._spans_overlap([1, 3], [4, 2]))
+        self.assertTrue(audit._spans_overlap([1, 3], [3, 2]))
+        self.assertTrue(audit._spans_overlap([5, 0], [3, 4]))
+        self.assertFalse(audit._spans_overlap([9, 0], [3, 4]))
+        self.assertTrue(audit._spans_overlap([0, 0], [0, 0]))
+        self.assertFalse(audit._spans_overlap([0, 0], [1, 2]))
+
     def _finding_args(self, *extra):
         return ["new-finding", ".", "--title", "SQL injection in user lookup", "--priority", "P1",
                 "--status", "Probable", "--cwe", "CWE-89", "--owasp", "A05",

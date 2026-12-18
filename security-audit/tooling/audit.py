@@ -959,6 +959,8 @@ def score_hotspot_text(rel: str, text: str, routes: int = 0, entrypoint: bool = 
     test_path = is_test_path(rel)
     if test_path:
         score //= 3
+        if score <= 0:
+            return {}  # a weak signal in a test file is not worth a hotspot slot
     top_sinks = sorted(sink_lines, key=lambda s: (-sink_weight(s), -sink_lines[s], s))[:5]
     return {
         "path": rel, "score": score, "risk": hotspot_risk(score),
@@ -3030,6 +3032,34 @@ def cmd_db(args) -> int:
     return 0
 
 
+# Single-line comment markers per extension. A dangerous-sink match on a line that is only a comment
+# ("// TODO: drop eval()", "# os.system(cmd) was removed") is noise for the native sweep. Secrets, authz and
+# config hints are still reported on comment lines (a key in a comment is still a leaked key).
+LINE_COMMENT_PREFIXES = {}
+for _exts, _prefixes in (
+        (("js", "jsx", "mjs", "cjs", "ts", "tsx", "java", "kt", "kts", "go", "c", "h", "cc", "cpp", "hpp", "cs",
+          "swift", "scala", "rs", "dart", "groovy", "gradle", "vue", "svelte"), ("//",)),
+        (("php",), ("//", "#")),
+        (("py", "rb", "sh", "bash", "zsh", "pl", "pm", "r", "ps1", "psm1", "tf", "yml", "yaml", "toml",
+          "dockerfile", "mk"), ("#",)),
+        (("sql", "lua", "hs"), ("--",)),
+):
+    for _e in _exts:
+        LINE_COMMENT_PREFIXES[_e] = _prefixes
+
+
+def is_comment_line(ext: str, line: str) -> bool:
+    prefixes = LINE_COMMENT_PREFIXES.get(ext)
+    if not prefixes:
+        return False
+    stripped = line.lstrip()
+    if ext == "php" and stripped.startswith("#["):
+        return False  # PHP 8 attribute, not a comment
+    if stripped.startswith("#!"):
+        return False  # shebang
+    return stripped.startswith(prefixes)
+
+
 def native_scan(target: Path, raw: Path) -> dict:
     files = []
     skip = skip_dirs_for(target)
@@ -3063,6 +3093,7 @@ def native_scan(target: Path, raw: Path) -> dict:
     sinks += [("authz-hint:" + n, rx, "grep-authz-hints.txt", n) for n, rx in AUTHZ_HINTS]
     sinks += [("config-hint:" + n, rx, "grep-config-hints.txt", n) for n, rx in CONFIG_HINTS]
     seen = set()
+    comment_skips = 0
     for rel in files:
         path = target / rel
         try:
@@ -3094,11 +3125,15 @@ def native_scan(target: Path, raw: Path) -> dict:
                 counts["grep-ai-injection.txt"] += 1
             if len(line) > 4000:
                 continue
+            comment = is_comment_line(ext, line)
             for label, rx, bucket, short in sinks:
                 allowed = SINK_LANG.get(short)
                 if allowed is not None and ext not in allowed:
                     continue
                 if not rx.search(line):
+                    continue
+                if comment and bucket == "grep-dangerous-sinks.txt":
+                    comment_skips += 1
                     continue
                 key = (bucket, rel, line_no, label)
                 if key in seen:
@@ -3139,7 +3174,8 @@ def native_scan(target: Path, raw: Path) -> dict:
     risky = [f for f in files if any(glob_match(f, p) for p in RISKY_FILE_PATTERNS)]
     write_text(raw / "risky-files.txt", "\n".join(risky[:500]) + ("\n" if risky else ""))
     return {"files_scanned": len(files), "findings": dict(counts),
-            "outputs": [k for k, v in buckets.items() if v], "risky_files": len(risky)}
+            "outputs": [k for k, v in buckets.items() if v], "risky_files": len(risky),
+            "comment_sink_lines_skipped": comment_skips}
 
 
 COMMON_TOOLS = ["gitleaks", "trufflehog", "semgrep", "osv-scanner", "trivy", "syft",
@@ -4562,7 +4598,7 @@ def check_patch(text: str, target: Path) -> dict:
 
     Pure stdlib (no git/patch binary); nothing in the target is modified.
     """
-    res = {"ok": False, "files": [], "hunks": 0, "offsets": 0, "errors": []}
+    res = {"ok": False, "files": [], "hunks": 0, "offsets": 0, "errors": [], "spans": {}}
     if len(text.encode("utf-8", "replace")) > PATCH_MAX_BYTES:
         res["errors"].append("patch is larger than %d bytes; attach a minimal fix" % PATCH_MAX_BYTES)
         return res
@@ -4586,6 +4622,7 @@ def check_patch(text: str, target: Path) -> dict:
             if fp.exists():
                 res["errors"].append("%s: patch creates it, but it already exists" % rel)
             res["hunks"] += len(f["hunks"])
+            res["spans"].setdefault(coverage_key(rel), []).append([0, 0])  # [first line, line count]; 0 = creates
             continue
         if not fp.is_file():
             res["errors"].append("%s: file does not exist in the target" % f["old"])
@@ -4612,6 +4649,8 @@ def check_patch(text: str, target: Path) -> dict:
                 res["offsets"] += 1
                 drift += pos - want
             cursor = pos + len(old)
+            # the audited lines this hunk reads or rewrites (context included): [first line, line count]
+            res["spans"].setdefault(coverage_key(f["old"]), []).append([pos + 1, len(old)])
         if f["new"] is None and not res["errors"]:
             total = sum(h["old_len"] for h in f["hunks"])
             if total != len(src):
@@ -4681,6 +4720,11 @@ def attach_patch(data: dict, f: dict, src: Path, out: Path, target: Path) -> tup
         ("; %d hunk(s) at an offset" % res["offsets"]) if res["offsets"] else "")
     if not patch_touches_location(f, res["files"]):
         msg += "\nnote: the patch does not touch any file the finding cites; check it fixes this finding"
+    others = [(x.get("id"), check_finding_patch(x, out, target)) for x in data.get("findings") or []
+              if isinstance(x, dict) and x is not f and x.get("id") != f.get("id")]
+    for c in patch_conflicts([(f["id"], res)] + others):
+        if c[0] == f["id"]:
+            msg += "\nwarning: " + describe_patch_conflict(c)
     return True, msg
 
 
@@ -4693,6 +4737,7 @@ def check_patches(data: dict, findings: list, target: Path, out: Path) -> tuple:
     """Evidence gate for fix patches: a stale or hallucinated diff is an error, like a stale snippet."""
     errors, warnings = [], []
     ids = set()
+    checked = []
     for f in findings:
         if not isinstance(f, dict):
             continue
@@ -4705,6 +4750,9 @@ def check_patches(data: dict, findings: list, target: Path, out: Path) -> tuple:
             errors.append("%s: patch %s: %s" % (fid, res.get("path"), e))
         if res["ok"] and not res["touches_location"]:
             warnings.append("%s: patch %s does not touch any file the finding cites" % (fid, res.get("path")))
+        checked.append((fid, res))
+    for c in patch_conflicts(checked):
+        warnings.append(describe_patch_conflict(c))
     pdir = out / PATCHES_DIR
     if pdir.is_dir():
         for p in sorted(pdir.glob("*.patch")):
@@ -4712,6 +4760,41 @@ def check_patches(data: dict, findings: list, target: Path, out: Path) -> tuple:
                 warnings.append("%s/%s has no matching finding; delete it or attach it with `audit.py patch`"
                                 % (PATCHES_DIR, p.name))
     return errors, warnings
+
+
+def _spans_overlap(a, b) -> bool:
+    """Do two [first line, count] hunk spans touch the same audited lines? A pure insertion (count 0) conflicts
+    with a hunk that contains its insertion point; [0, 0] (file creation) conflicts with any other creation."""
+    (s1, n1), (s2, n2) = a, b
+    if s1 == 0 or s2 == 0:
+        return s1 == s2 == 0
+    e1, e2 = s1 + n1, s2 + n2
+    if n1 == 0 or n2 == 0:
+        return s1 <= e2 and s2 <= e1
+    return s1 < e2 and s2 < e1
+
+
+def patch_conflicts(results) -> list:
+    """[(id_a, id_b, file, line)] for patches of different findings whose hunks overlap in the same file:
+    each applies on its own, but not both one after the other."""
+    out, seen = [], set()
+    rows = [(fid, res) for fid, res in results if res and res.get("ok")]
+    for i, (fa, ra) in enumerate(rows):
+        for fb, rb in rows[i + 1:]:
+            for path, spans in sorted((ra.get("spans") or {}).items()):
+                other = (rb.get("spans") or {}).get(path) or []
+                hit = next((sa for sa in spans for sb in other if _spans_overlap(sa, sb)), None)
+                if hit is not None and (fa, fb, path) not in seen:
+                    seen.add((fa, fb, path))
+                    out.append((fa, fb, path, hit[0]))
+    return out
+
+
+def describe_patch_conflict(c) -> str:
+    fa, fb, path, line = c
+    where = "both create it" if line == 0 else "near line %d" % line
+    return ("%s and %s: their patches overlap in %s (%s); they will not both apply. Merge them into one "
+            "patch, or check whether the two findings share a root cause" % (fa, fb, path, where))
 
 
 def patch_summary(data: dict, out: Path, target: Path) -> dict:
@@ -4757,13 +4840,19 @@ def cmd_patch(args) -> int:
         res = check_finding_patch(f, out, target)
         if res is not None:
             rows.append(dict(res, id=f.get("id")))
+    conflicts = patch_conflicts([(r["id"], r) for r in rows])
+    for r in rows:
+        r["conflicts_with"] = sorted({b if a == r["id"] else a for a, b, _p, _l in conflicts if r["id"] in (a, b)})
     if args.json:
         print(json.dumps(rows, indent=2, ensure_ascii=False))
     else:
         for r in rows:
             print("%-6s %-26s %s" % (r["id"], r.get("path"), "applies cleanly (%d hunk(s))" % r["hunks"]
                                      if r["ok"] else "DOES NOT APPLY: " + "; ".join(r["errors"])))
-        print("%d patch(es), %d apply cleanly" % (len(rows), sum(1 for r in rows if r["ok"])))
+        for c in conflicts:
+            print("warning: " + describe_patch_conflict(c))
+        print("%d patch(es), %d apply cleanly%s" % (len(rows), sum(1 for r in rows if r["ok"]),
+                                                   (", %d overlapping pair(s)" % len(conflicts)) if conflicts else ""))
     return 0 if all(r["ok"] for r in rows) else 1
 
 
