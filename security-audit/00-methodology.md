@@ -80,6 +80,8 @@ Every finding MUST contain:
    (`new-finding --patch fix.diff` or `audit.py patch --finding F-### --file fix.diff`), it is stored as
    `patches/F-###.patch` and `validate` fails if it no longer applies cleanly to the audited tree, exactly like a stale
    snippet. A patch is a proposal for the owner: never apply it to their tree yourself, and never put a secret in it.
+   When two findings' patches overlap in the same file, `validate` and `audit.py patch` warn: they will not both
+   apply, so merge them into one patch or check whether the findings share one root cause.
 Do NOT invent CVE ids, package versions, function names, line numbers or tool output. If you did not read it, you do not cite it.
 Line numbers are evidence: re-check them after any edit (`audit.py validate` fails when the file is missing or the
 line is out of range). Cite the exact line that carries the sink, not the top of the file.
