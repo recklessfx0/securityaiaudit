@@ -19,7 +19,8 @@
         "required": ["path", "status"],
         "properties": {
           "path": {"type": "string", "minLength": 1, "description": "file, directory (trailing /) or logical component such as 'database: PostgreSQL'"},
-          "kind": {"type": "string", "description": "entry-point | root-file | component | database | manual"},
+          "kind": {"type": "string", "description": "hotspot | entry-point | root-file | component | database | manual"},
+          "hotspot": {"type": "integer", "minimum": 0, "description": "highest deterministic hotspot score of the file or of any file in the component (inventory.json `hotspots`); a reading order, not a finding"},
           "entry_points": {"type": "string", "description": "route count or '-'"},
           "risk": {"type": "string", "enum": ["critical", "high", "medium", "low"]},
           "status": {"type": "string", "enum": ["full", "skimmed", "not-reviewed", "out-of-scope"]},

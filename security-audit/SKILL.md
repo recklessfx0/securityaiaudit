@@ -129,7 +129,11 @@ Commands already run are marked done. Hints never run anything, and tools or onl
 need the owner's consent.
 
 Read `security-audit-report/inventory.md` and `raw/`:
-- `inventory.md` — stack, databases, entry points, route hints, risky files, modules to load.
+- `inventory.md` — stack, databases, entry points, route hints, **hotspots**, risky files, modules to load.
+  The hotspot table ranks code files by native signals (dangerous sinks, routes, auth/session, crypto,
+  database, uploads, request input). It is deterministic and stdlib-only, and it sets *reading order*,
+  never a finding. On a large repo, spend the context window on the top hotspots first;
+  `status --json` → `hotspots.top_unreviewed` lists the ones the coverage ledger does not yet mark reviewed.
 - `db-audit.md` / `db-audit.json` — static database candidates; each still needs REFUTE.
 - `raw/grep-*.txt` — hypotheses, never findings. Every hit goes through REFUTE.
 - `raw/_tools.tsv` / `_scan.json` — what actually ran (`class`, exit code, duration, cache hit) and what
@@ -145,7 +149,9 @@ $AUDIT coverage <target> --set vendor/legacy/ --status out-of-scope --reason "no
 ```
 
 `not-reviewed` and `out-of-scope` need `--reason`; `validate` warns about unexplained gaps and
-`validate --strict` blocks a final report on them. Big repos: authn/session → authz/object access → payment/credits →
+`validate --strict` blocks a final report on them. The ten highest-scoring hotspot files get their own
+ledger rows (`kind: hotspot`), and rows are ordered by risk rank, then hotspot score. A file's own row wins
+over its parent directory's. Big repos: start with the top hotspots, then authn/session → authz/object access → payment/credits →
 upload/download → deserialisation/eval/exec → admin/internal → webhooks/queues → API handlers →
 installers/migrations → CI/CD → the rest.
 

@@ -654,6 +654,81 @@ class UserController {
         self.assertTrue(any(x["id"] == "laravel" for x in inv["frameworks"]))
         self.assertTrue(inv["entrypoints"]["routes"])
 
+    def test_detect_ranks_hotspots_deterministically(self):
+        write(self.proj / "app" / "Http" / "Controllers" / "UploadController.php", """<?php
+class UploadController {
+    public function store() {
+        if (!isset($_SESSION['user'])) { return; }
+        move_uploaded_file($_FILES['f']['tmp_name'], '/var/www/up/' . $_POST['name']);
+        eval($_POST['code']);
+        system($_GET['cmd']);
+    }
+}
+""")
+        write(self.proj / "tests" / "UploadTest.php", (self.proj / "app" / "Http" / "Controllers" /
+                                                         "UploadController.php").read_text(encoding="utf-8"))
+        write(self.proj / "app" / "Support" / "Str.php", "<?php\nfunction slug($s) { return strtolower($s); }\n")
+        a = json.loads(self.run_cli("detect", ".", "--json").stdout)
+        b = json.loads(self.run_cli("detect", ".", "--json").stdout)
+        self.assertEqual(a["hotspots"], b["hotspots"])  # same tree, same ranking
+        paths = [h["path"] for h in a["hotspots"]]
+        self.assertEqual(paths[0], "app/Http/Controllers/UploadController.php")
+        top = a["hotspots"][0]
+        self.assertEqual(top["risk"], "critical")
+        self.assertIn("eval", top["sinks"])
+        self.assertGreater(top["signals"]["upload"], 0)
+        self.assertEqual(top["score"], sum(top["breakdown"].values()))
+        # identical code under tests/ ranks lower; files without any signal are not listed
+        test_row = next(h for h in a["hotspots"] if h["path"] == "tests/UploadTest.php")
+        self.assertTrue(test_row["test_path"])
+        self.assertLess(test_row["score"], top["score"])
+        self.assertNotIn("app/Support/Str.php", paths)
+        self.assertIn("app/Http/Controllers/UserController.php", paths)
+        self.assertEqual(a["hotspot_stats"]["scored"], len(a["hotspots"]))
+        self.assertEqual(next(c for c in a["components"] if c["path"] == "app")["hotspot"], top["score"])
+        # modules stays fast: no per-file scoring
+        self.run_cli("modules", ".")
+        self.run_cli("detect", ".", "--write")
+        md = (self.proj / "security-audit-report" / "inventory.md").read_text(encoding="utf-8")
+        self.assertIn("## Hotspots (read these first)", md)
+        self.assertIn("| 1 | `app/Http/Controllers/UploadController.php` |", md)
+
+    def test_hotspots_order_coverage_and_status_until_reviewed(self):
+        write(self.proj / "app" / "Http" / "Controllers" / "AdminController.php",
+              "<?php\nclass AdminController {\n  function run() {\n    eval($_POST['x']);\n"
+              "    shell_exec($_GET['c']);\n    $db->query(\"DELETE FROM users WHERE id=\" . $_GET['id']);\n  }\n}\n")
+        write(self.proj / "app" / "Helpers" / "env.php", "<?php\nfunction lang() { return $_GET['lang'] ?? 'en'; }\n")
+        self.init()
+        inv = json.loads((self.proj / "security-audit-report" / "inventory.json").read_text(encoding="utf-8"))
+        self.assertIn("app/Helpers/env.php", [h["path"] for h in inv["hotspots"]])
+        cov = json.loads((self.proj / "security-audit-report" / "coverage.json").read_text(encoding="utf-8"))
+        first = cov["components"][0]
+        self.assertEqual((first["path"], first["kind"]), ("app/Http/Controllers/AdminController.php", "hotspot"))
+        self.assertGreater(first["hotspot"], 0)
+        self.assertIn("hotspot score", first["notes"])
+        self.run_cli("validate", ".")  # the extra coverage field passes the schema
+        status = json.loads(self.run_cli("status", ".", "--json").stdout)
+        todo = [h["path"] for h in status["hotspots"]["top_unreviewed"]]
+        self.assertEqual(todo[0], "app/Http/Controllers/AdminController.php")
+        self.assertTrue(any("hotspot" in s for s in status["next"]))
+        self.run_cli("coverage", ".", "--set", "app/Http/Controllers/AdminController.php", "--status", "full")
+        status = json.loads(self.run_cli("status", ".", "--json").stdout)
+        self.assertNotIn("app/Http/Controllers/AdminController.php",
+                         [h["path"] for h in status["hotspots"]["top_unreviewed"]])
+        self.assertEqual(status["hotspots"]["unreviewed"], status["hotspots"]["total"] - 1)
+        # a reviewed parent component covers the files under it unless a more specific row says otherwise
+        self.run_cli("coverage", ".", "--set", "app/", "--status", "skimmed")
+        status = json.loads(self.run_cli("status", ".", "--json").stdout)
+        todo = {h["path"]: h for h in status["hotspots"]["top_unreviewed"]}
+        self.assertNotIn("app/Helpers/env.php", todo)   # low score, no row of its own -> covered by app/
+        self.assertEqual(todo["app/Http/Controllers/UserController.php"]["ledger_row"],
+                         "app/Http/Controllers/UserController.php")  # its own not-reviewed row wins
+        # re-running init keeps the auditor's status on the hotspot row
+        self.init()
+        cov = json.loads((self.proj / "security-audit-report" / "coverage.json").read_text(encoding="utf-8"))
+        row = next(c for c in cov["components"] if c["path"] == "app/Http/Controllers/AdminController.php")
+        self.assertEqual(row["status"], "full")
+
     def test_pack_and_agent_dirs_are_never_audited(self):
         # An installed pack contains deliberately vulnerable eval files; .claude contains the skill itself.
         write(self.proj / "security-audit" / "00-methodology.md", "# installed pack\n")
