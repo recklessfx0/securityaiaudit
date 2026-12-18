@@ -39,7 +39,7 @@ $AUDIT compare <target> --baseline <prev report> --carry-over   # follow-up audi
 $AUDIT patch <target> --finding F-### --file fix.diff           # attach a fix diff (must apply cleanly); no args = recheck all
 $AUDIT spotcheck <target> [--record F-### --result pass|fail]   # pre-final semantic spot-check
 $AUDIT validate <target>                # schema + file:line evidence + secret redaction + consistency
-$AUDIT finish <target>                  # validate + learn + render + summary.json
+$AUDIT finish <target> [--html]         # validate + learn + render + summary.json (+ self-contained REPORT.html)
 $AUDIT learn <target> --from-report     # improvement proposals; ask before reporting upstream
 ```
 `findings.json` is the source of truth (schema: `templates/findings.schema.json`); the Markdown report is
