@@ -50,7 +50,7 @@ from collections import Counter, OrderedDict
 from datetime import datetime, timezone
 from pathlib import Path
 
-VERSION = "2.3.0"
+VERSION = "2.5.0"  # keep integrations/mcp/audit_mcp.py SERVER_VERSION equal (check-pack.py)
 SCHEMA_ID = "security-audit-findings/2"
 INVENTORY_ID = "security-audit-inventory/1"
 STATE_FILE = ".audit-state.json"
@@ -6654,6 +6654,9 @@ def cmd_diff(args) -> int:
         print("error: target is not a git work tree", file=sys.stderr)
         return 2
     base = args.base or "HEAD"
+    if base.startswith("-") or any(ch.isspace() for ch in base):
+        print("error: --base must be a git ref or revision, not an option", file=sys.stderr)
+        return 2
     files = []
     for cmd in (["git", "-C", str(target), "diff", "--name-only", base + "...HEAD"],
                 ["git", "-C", str(target), "diff", "--name-only"],
@@ -6666,6 +6669,9 @@ def cmd_diff(args) -> int:
             pass
     files = [f.replace("\\", "/") for f in OrderedDict.fromkeys(files)]
     if not files:
+        if args.json:
+            print(json.dumps({"base": base, "head": info.get("commit"), "files": [], "rows": []}, indent=2))
+            return 0
         print("No changed files found against %s." % base)
         return 0
     source_exts = TEXT_EXTS

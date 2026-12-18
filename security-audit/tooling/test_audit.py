@@ -1426,6 +1426,7 @@ class McpServerTest(unittest.TestCase):
 
     setUp = AuditCliTest.setUp
     tearDown_cli = AuditCliTest.tearDown
+    run_cli = AuditCliTest.run_cli
 
     def tearDown(self):
         for proc in getattr(self, "procs", []):
@@ -1549,6 +1550,71 @@ class McpServerTest(unittest.TestCase):
         r = self.call("compare", target=".", baseline="old-report")["result"]
         self.assertFalse(r["isError"], r)
         self.assertEqual(r["structuredContent"]["counts"]["NEW"], 2)
+
+    def test_detect_diff_probe_and_validation_plan_parity(self):
+        self.start()
+        tools = {t["name"]: t for t in self.rpc("tools/list")["result"]["tools"]}
+        for name in ("detect", "diff", "probe"):
+            self.assertIn(name, tools)
+        self.assertTrue(tools["detect"]["annotations"]["readOnlyHint"])
+        self.assertTrue(tools["probe"]["annotations"]["openWorldHint"])
+        self.assertIn("validation_plan", tools["new_finding"]["inputSchema"]["properties"])
+        r = self.call("detect", target=".")["result"]
+        self.assertFalse(r["isError"], r)
+        self.assertIn("hotspots", r["structuredContent"])
+        self.assertFalse((self.proj / "security-audit-report").exists())  # detect writes nothing
+        # diff: a base that looks like a git option never reaches git
+        self.assertEqual(self.call("diff", target=".", base="--output=pwned")["error"]["code"], -32602)
+        self.assertEqual(self.call("diff", target=".", base="-p")["error"]["code"], -32602)
+        p = self.run_cli("diff", ".", "--base=--output=pwned", expect=2)
+        self.assertIn("not an option", p.stderr)
+        self.assertFalse((self.proj / "pwned...HEAD").exists())
+        # validation_plan reaches findings.json
+        self.call("init", target=".")
+        r = self.call("new_finding", target=".", title="SQL injection in user lookup", priority="P1",
+                      status="Probable", cwe=["CWE-89"], owasp=["A05"],
+                      file="app/Http/Controllers/UserController.php", line=5, trace=["UserController.php:5 - sink"],
+                      refutation="no binding", impact="read rows", fix="bind it",
+                      validation_plan="run the PHPUnit case with id=1 OR 1=1 against the local stack")
+        self.assertFalse(r["result"]["isError"], r)
+        data = json.loads((self.proj / "security-audit-report" / "findings.json").read_text(encoding="utf-8"))
+        self.assertIn("PHPUnit", data["findings"][0]["validation_plan"])
+        # probe: refused without elicitation, never runs, and the URL must be http(s)
+        self.assertEqual(self.call("probe", target=".", url="file:///etc/passwd")["error"]["code"], -32602)
+        r = self.call("probe", target=".", url="http://127.0.0.1:9/")["result"]
+        self.assertTrue(r["isError"])
+        self.assertIn("audit.py probe", r["content"][0]["text"])
+        probe_consent = self.proj / "security-audit-report" / "raw" / "_probe_consent.json"
+        self.assertFalse(probe_consent.exists())
+        # with elicitation: the human sees the exact URL and declines -> nothing runs
+        self.start(elicitation=True)
+        self.ids += 1
+        self.send({"jsonrpc": "2.0", "id": self.ids, "method": "tools/call",
+                   "params": {"name": "probe", "arguments": {"target": ".", "url": "http://127.0.0.1:9/"}}})
+        ask = self.recv()
+        self.assertEqual(ask["method"], "elicitation/create")
+        self.assertIn("http://127.0.0.1:9/", ask["params"]["message"])
+        self.send({"jsonrpc": "2.0", "id": ask["id"], "result": {"action": "decline"}})
+        self.assertTrue(self.recv()["result"]["isError"])
+        self.assertFalse(probe_consent.exists())
+        # approved: it runs once (a closed local port -> every check "untested") and records how it was approved
+        import socket
+        with socket.socket() as sock:
+            sock.bind(("127.0.0.1", 0))
+            closed = sock.getsockname()[1]
+        url = "http://127.0.0.1:%d/" % closed
+        self.ids += 1
+        self.send({"jsonrpc": "2.0", "id": self.ids, "method": "tools/call",
+                   "params": {"name": "probe", "arguments": {"target": ".", "url": url}}})
+        ask = self.recv()
+        self.send({"jsonrpc": "2.0", "id": ask["id"], "result": {"action": "accept", "content": {"approve": True}}})
+        r = self.recv()["result"]
+        self.assertFalse(r["isError"], r)
+        self.assertEqual({c["result"] for c in r["structuredContent"]["checks"]}, {"untested"})
+        consent = json.loads(probe_consent.read_text(encoding="utf-8"))
+        self.assertEqual((consent["url"], consent["authorized_by"]), (url, "owner via MCP elicitation"))
+        self.start("--no-external")
+        self.assertNotIn("probe", {t["name"] for t in self.rpc("tools/list")["result"]["tools"]})
 
     def test_external_tools_need_human_approval_via_elicitation(self):
         self.start()

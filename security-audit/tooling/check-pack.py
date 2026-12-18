@@ -186,6 +186,17 @@ def main(argv):
     if fm and re.search(r"^\s+internal:\s*['\"]?(true|1)", fm.group(1), re.M):
         errors.append("security-audit/SKILL.md must not set metadata.internal (`npx skills add` would hide it)")
 
+    # 4c-ter. audit.py VERSION and the MCP server's SERVER_VERSION move together
+    try:
+        v_cli = re.search(r'^VERSION = "([^"]+)"', read("security-audit/tooling/audit.py"), re.M)
+        v_mcp = re.search(r'^SERVER_VERSION = "([^"]+)"', read("integrations/mcp/audit_mcp.py"), re.M)
+    except OSError:
+        v_cli = v_mcp = None
+    if not v_cli or not v_mcp:
+        errors.append("cannot read VERSION from audit.py or SERVER_VERSION from integrations/mcp/audit_mcp.py")
+    elif v_cli.group(1) != v_mcp.group(1):
+        errors.append(f"version mismatch: audit.py VERSION {v_cli.group(1)} != audit_mcp.py SERVER_VERSION {v_mcp.group(1)}")
+
     # 4d. playbook.json: modules exist, tools are in the catalog, ids unique, commands consent-marked
     try:
         playbook = json.loads(read("security-audit/playbook.json"))

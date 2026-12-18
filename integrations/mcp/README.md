@@ -12,6 +12,7 @@ methodology.
 
 | Tool | audit.py | Notes |
 |---|---|---|
+| `detect` | `detect <t> --json` | read only: stack, entry points and ranked hotspots; writes nothing |
 | `modules` | `modules <t> --json` | read only |
 | `tools_catalog` | `tools --json [--installed]` | read only, nothing runs |
 | `init` | `init <t> --mode …` | idempotent, keeps findings |
@@ -19,23 +20,26 @@ methodology.
 | `scan_plan` | `scan <t> --plan --json` | shows what `scan_run` would run |
 | `deps` | `deps <t> --json` | offline lockfile inventory |
 | `db` | `db <t> --json` | static database candidates |
-| `new_finding` | `new-finding <t> …` | evidence fields are required by the schema |
+| `new_finding` | `new-finding <t> …` | evidence fields are required by the schema; optional `validation_plan`, `patch` |
 | `validate` | `validate <t> --json [--strict]` | evidence gate |
 | `finish` | `finish <t> --json` | never posts upstream |
 | `status` | `status <t> --json` | resume point |
 | `scan_run` | `scan <t> --run --tools …` | **owner approval required** (see below) |
 | `deps_online` | `deps <t> --online` | **owner approval required**: sends package names+versions |
+| `probe` | `probe <t> --authorized-url … --yes` | **owner approval of the exact URL required**; link-local / metadata hosts are never allowed over MCP |
+| `diff` | `diff <t> --json [--base …]` | local git only; `base` must be a ref, never an option |
 | `coverage`, `reject`, `compare`, `patch`, `spotcheck` | same names | only offered when the installed `audit.py` has them; `compare`'s `baseline` and `patch`'s diff `file` must also be inside a `--root` |
 
 ## Safety model
 
 - **Root confinement.** Every `target` must resolve inside a `--root` (default: the server's working
   directory). The report directory is always `<target>/security-audit-report/`; there is no `--out`.
-- **Consent goes through the human, not the model.** `scan_run` and `deps_online` send an MCP
+- **Consent goes through the human, not the model.** `scan_run`, `deps_online` and `probe` send an MCP
   `elicitation/create` request. The client shows it to the person, who approves that exact action once. If
   the client does not support elicitation, the call is refused, and the refusal tells the agent which CLI
   command the owner can run themselves. A tool argument never counts as approval.
-- `--no-external` removes `scan_run` and `deps_online` from the tool list entirely.
+- `--no-external` removes `scan_run`, `deps_online` and `probe` from the tool list entirely.
+- `serverInfo.version` equals `audit.py --version`; `check-pack.py` fails if they drift apart.
 - Protocol messages go only to stdout; diagnostics go to stderr. Calls time out after `--timeout`
   seconds (default 900).
 
