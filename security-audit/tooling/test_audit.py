@@ -288,6 +288,42 @@ class UserController {
             rec = json.loads((self.proj / "security-audit-report" / "probe.json").read_text(encoding="utf-8"))
             self.assertEqual({c["result"] for c in rec["checks"]}, {"untested"}, rec["checks"])
 
+    def test_probe_refuses_link_local_and_cloud_metadata_before_any_socket(self):
+        sys.path.insert(0, str(HERE))
+        try:
+            import audit
+        finally:
+            sys.path.pop(0)
+        import socket
+        opened = []
+        real_conn = socket.create_connection
+        def no_conn(*a, **k):
+            opened.append(a)
+            raise AssertionError("socket opened")
+        socket.create_connection = no_conn
+        self.addCleanup(setattr, socket, "create_connection", real_conn)
+        for url in ("http://169.254.169.254/latest/meta-data/", "https://169.254.170.2/", "http://100.100.100.200/",
+                    "http://[fd00:ec2::254]/", "http://[fe80::1]/", "http://[::ffff:169.254.169.254]/",
+                    "http://metadata.google.internal/computeMetadata/v1/", "http://METADATA.google.internal./",
+                    "http://168.63.129.16/", "http://0.0.0.0/"):
+            u, err = audit.validate_probe_url(url)
+            self.assertIsNone(u, url)
+            self.assertIn("allow-link-local", err, url)
+            self.assertIsNotNone(audit.validate_probe_url(url, allow_link_local=True)[0], url)
+        # legacy numeric spellings of the metadata IP are caught without any lookup
+        for spelled in ("2852039166", "0xA9FEA9FE", "0251.0376.0251.0376", "169.254.43518"):
+            self.assertIn("169.254.169.254", audit.probe_host_block_reason(spelled), spelled)
+        self.assertEqual(audit.probe_host_block_reason("deadbeef.example"), "")
+        self.assertEqual(audit.probe_host_block_reason("127.0.0.1", resolve=True), "")
+        self.assertEqual(audit.validate_probe_url("https://staging.example.com/")[1], "")
+        self.assertEqual(opened, [])
+        report = self.proj / "security-audit-report"
+        for url in ("http://169.254.169.254/latest/meta-data/", "http://2852039166/"):
+            p = self.run_cli("probe", ".", "--authorized-url", url, "--yes", "--timeout", "1", expect=2)
+            self.assertIn("--allow-link-local", p.stderr)
+            self.assertFalse((report / "raw" / "_probe_consent.json").exists())
+            self.assertFalse((report / "probe.json").exists())
+
     def test_probe_reports_header_candidates_without_storing_cookie_values(self):
         def headers(req):
             return [("Set-Cookie", "sid=supersecretvalue123; Path=/"),

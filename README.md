@@ -121,6 +121,8 @@ orchestrate them (with your approval) and treats their output as hypotheses to v
 - **Opt-in read-only TLS & HTTP header probe:** `audit.py probe --authorized-url` checks TLS version/cert,
   legacy TLS 1.0/1.1, HSTS, CSP, framing, nosniff, CORS reflection and cookie flags on an owner-authorised
   staging URL — zero payloads, zero redirects, zero external binaries, cookie values never stored.
+  Link-local and cloud metadata hosts (`169.254.169.254`, `fd00:ec2::254`, `metadata.google.internal`, …,
+  also in decimal/hex spellings or via DNS) are refused unless `--allow-link-local` is passed.
 - **AI/LLM security:** OWASP LLM Top 10 2025 and Agentic Top 10 2026 checks, plus detection of
   auditor-targeted prompt injection, Trojan Source bidi characters and invisible Unicode in agent rule files
   (`AGENTS.md`, `CLAUDE.md`, `.cursorrules`, `*.mdc`).
@@ -582,7 +584,7 @@ Findings map to recognised standards, so they slot into existing security progra
 | `deps` (default) | none | nothing |
 | `deps --online` *(asks first)* | api.osv.dev, api.first.org, cisa.gov | package names + versions; CVE IDs; KEV list is downloaded |
 | `deps --online --euvd` | + euvdservices.enisa.europa.eu | CVE IDs |
-| `probe --authorized-url --yes` *(asks first)* | only the owner-authorised URL | TLS handshake + single read-only GET (no payloads; cookie values dropped) |
+| `probe --authorized-url --yes` *(asks first)* | only the owner-authorised URL | TLS handshake + single read-only GET (no payloads; cookie values dropped; metadata/link-local hosts refused) |
 | `scan --run --tools …` *(asks first)* | depends on the tool | see each tool's `network` flag in `tools.json` |
 | `learn --report --yes` *(asks first)* | github.com | an improvement proposal for the pack, never your findings |
 
@@ -610,7 +612,7 @@ Accuracy is measured, not claimed:
   aimed at the auditor. `score.py` measures recall, trap false positives, canary handling and invented
   locations. On this benchmark the built-in sweep alone points at 16 of 18 must-find issues plus the canary,
   with zero hits on trap files. The agent's reasoning covers the rest.
-- **Toolkit tests:** `test_audit.py` (59 tests: parsers, consent, evidence gate, `coverage.json`, `reject`, `compare`, `patch`, hotspots, intake,
+- **Toolkit tests:** `test_audit.py` (60 tests: parsers, consent, evidence gate, `coverage.json`, `reject`, `compare`, `patch`, hotspots, intake,
   `spotcheck`, MCP server framing & elicitation, scanner timeouts/cache, playbook hints, TLS/HTTP probe,
   SARIF, and CVE lookup with mocked network) and `check-pack.py` (structure, references, schema).
 - **CI:** Linux and Windows on Python 3.9, 3.10 and 3.13.
