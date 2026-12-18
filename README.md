@@ -30,7 +30,7 @@ Agent:  detects your stack → loads only the relevant checklists → runs safe 
 |---|---|
 | ![audit.py validate catching hallucinated line and snippet](docs/media/validate-fail.png) | ![Generated REPORT.md and F-001.md evidence preview](docs/media/report-preview.png) |
 
-High-resolution MP4 recording (28s, 1280×720): [`docs/media/demo.mp4`](docs/media/demo.mp4).
+High-resolution MP4 recording (22s, 1280×720): [`docs/media/demo.mp4`](docs/media/demo.mp4).
 
 </details>
 
@@ -681,7 +681,7 @@ AGENTS.md / CLAUDE.md                    universal agent entry points
 INSTALL.sh / INSTALL.ps1                 POSIX / Windows installers
 .claude/skills/security-audit/SKILL.md   Claude Code adapter (points to the canonical runbook)
 .claude/commands/security-audit.md       /security-audit slash command
-docs/media/                              logo, 28s demo GIF/MP4, screenshots, wallpaper assets
+docs/media/                              logo, 22s PowerShell demo GIF/MP4, screenshots, wallpaper assets
 integrations/                            Cursor / Gemini / Copilot / Codex / MCP (`mcp/audit_mcp.py`) / generic adapters
 security-audit/
   SKILL.md                               canonical, harness-neutral runbook
