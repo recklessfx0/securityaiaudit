@@ -6,9 +6,9 @@ CWE, CVSS v4, dependency CVE lookup (OSV, CISA KEV, EPSS) and SARIF output. It r
 and no code upload.
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/media/owl-wallpaper.png">
-  <source media="(prefers-color-scheme: light)" srcset="docs/media/owl-wallpaper-light.png">
-  <img width="1920" height="1080" alt="Security AI Audit owl" src="docs/media/owl-wallpaper-light.png">
+  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/recklessfx0/securityaiaudit/main/docs/media/owl-wallpaper.png">
+  <source media="(prefers-color-scheme: light)" srcset="https://raw.githubusercontent.com/recklessfx0/securityaiaudit/main/docs/media/owl-wallpaper-light.png">
+  <img alt="Security AI Audit owl" src="https://raw.githubusercontent.com/recklessfx0/securityaiaudit/main/docs/media/owl-wallpaper.png">
 </picture>
 
 [![CI](https://github.com/recklessfx0/securityaiaudit/actions/workflows/ci.yml/badge.svg)](https://github.com/recklessfx0/securityaiaudit/actions/workflows/ci.yml)
