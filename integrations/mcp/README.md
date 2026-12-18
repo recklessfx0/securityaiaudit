@@ -22,7 +22,7 @@ methodology.
 | `db` | `db <t> --json` | static database candidates |
 | `new_finding` | `new-finding <t> …` | evidence fields are required by the schema; optional `validation_plan`, `patch` |
 | `validate` | `validate <t> --json [--strict]` | evidence gate |
-| `finish` | `finish <t> --json` | never posts upstream |
+| `finish` | `finish <t> --json [--html]` | never posts upstream; `html: true` adds `REPORT.html` |
 | `status` | `status <t> --json` | resume point |
 | `scan_run` | `scan <t> --run --tools …` | **owner approval required** (see below) |
 | `deps_online` | `deps <t> --online` | **owner approval required**: sends package names+versions |

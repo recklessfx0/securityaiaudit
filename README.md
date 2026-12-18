@@ -506,8 +506,8 @@ This helps catch "rules file backdoor" attacks before they reach your agents.
 | `audit.py compare <target> --baseline <prev report> [--carry-over]` | Follow-up audits: classify findings as NEW / PERSISTENT / REGRESSED / FIXED / MISSING / REFUTED against a previous report, and carry over refutations whose code is unchanged. Rendered into `REPORT.md` and `summary.json`. |
 | `audit.py spotcheck <target> [--record F-### --result …]` | Pre-final semantic spot-check sampling P0/P1 + next findings (`SPOT-CHECK.md`). |
 | `audit.py validate <target> [--strict]` | Evidence gate: schema, file/line, snippet anchor, trace refs, CWE/OWASP/CVSS, coverage, spot-check, secrets. |
-| `audit.py render <target>` | Generate `REPORT.md`, `findings/F-###.md`, `NEEDS-VALIDATION.md`, `coverage.md` and `findings.sarif`. |
-| `audit.py finish <target>` | Validate + learn + render + `summary.json`: the final report package. |
+| `audit.py render <target> [--html]` | Generate `REPORT.md`, `findings/F-###.md`, `NEEDS-VALIDATION.md`, `coverage.md` and `findings.sarif`; `--html` adds a self-contained `REPORT.html`. |
+| `audit.py finish <target> [--html]` | Validate + learn + render + `summary.json`: the final report package (`--html` adds `REPORT.html`). |
 | `audit.py diff <target> --base <ref>` | Scope to a PR or commit range and list likely callers. |
 | `audit.py status <target> [--json]` | Progress and the exact next command (for resuming). |
 | `audit.py learn <target> --from-report` | Turn unknown stacks and reviewer feedback into proposals and draft modules. |
@@ -535,6 +535,7 @@ and never installs software.
 ```text
 security-audit-report/            # git-ignored by the installer; may contain sensitive details
 ├── REPORT.md                     # human report: scope, consent, findings, coverage, standards
+├── REPORT.html                   # optional (--html): one self-contained file to share; no scripts or external assets
 ├── findings.json                 # source of truth (schema: templates/findings.schema.json)
 ├── findings/F-001.md             # per-finding evidence, trace, refutation, CVSS v4, fix
 ├── patches/F-001.patch           # optional verified fix diff (checked to apply cleanly by validate)
