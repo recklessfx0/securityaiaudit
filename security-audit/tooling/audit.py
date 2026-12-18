@@ -6823,8 +6823,62 @@ PROBE_ORIGIN = "https://cors-probe.invalid"
 PROBE_UA = "security-audit-pack/%s (read-only header probe; authorised by the owner)" % VERSION
 
 
-def validate_probe_url(url: str):
-    """(parsed, error). http/https only, a host, no credentials, no fragment."""
+# Cloud instance-metadata and platform endpoints: a probe there can leak cloud credentials (SSRF target).
+PROBE_BLOCKED_HOSTS = {"metadata.google.internal", "metadata.goog", "metadata", "instance-data",
+                       "instance-data.ec2.internal", "metadata.azure.com"}
+PROBE_BLOCKED_IPS = {"169.254.169.254", "169.254.170.2", "100.100.100.200", "168.63.129.16", "fd00:ec2::254"}
+
+
+def probe_ip_block_reason(addr: str) -> str:
+    """Why this literal IP must not be probed ('' when it may be). Unmaps IPv4-mapped IPv6."""
+    import ipaddress
+    import socket
+    text = (addr or "").split("%", 1)[0]
+    try:
+        ip = ipaddress.ip_address(text)
+    except ValueError:
+        # legacy IPv4 spellings that resolvers and some HTTP stacks accept: 2852039166, 0xA9FEA9FE, 0251.0376.0251.0376
+        if not text or not re.fullmatch(r"[0-9a-fA-FxX.]+", text) or not text[0].isdigit():
+            return ""
+        try:
+            ip = ipaddress.ip_address(socket.inet_aton(text))
+        except (OSError, ValueError):
+            return ""
+    if getattr(ip, "ipv4_mapped", None):
+        ip = ip.ipv4_mapped
+    if str(ip) in PROBE_BLOCKED_IPS:
+        return "%s is a cloud metadata endpoint" % ip
+    if ip.is_link_local:
+        return "%s is a link-local address (cloud metadata lives there)" % ip
+    if ip.is_multicast or ip.is_unspecified:
+        return "%s is not a unicast host address" % ip
+    return ""
+
+
+def probe_host_block_reason(host: str, resolve: bool = False) -> str:
+    """Why this host must not be probed ('' when it may be). With resolve=True every address the host
+    resolves to is checked too (catches decimal/hex IP spellings and DNS names pointing at metadata)."""
+    import socket
+    h = (host or "").strip().lower().rstrip(".")
+    if h in PROBE_BLOCKED_HOSTS:
+        return "%s is a cloud metadata host name" % h
+    reason = probe_ip_block_reason(h)
+    if reason or not resolve:
+        return reason
+    try:
+        infos = socket.getaddrinfo(h, None, 0, socket.SOCK_STREAM)
+    except (OSError, UnicodeError):
+        return ""  # unresolvable: the connection itself will fail and be reported as untested
+    for info in infos:
+        reason = probe_ip_block_reason(str(info[4][0]))
+        if reason:
+            return "%s resolves to %s" % (h, reason)
+    return ""
+
+
+def validate_probe_url(url: str, allow_link_local: bool = False):
+    """(parsed, error). http/https only, a host, no credentials, no fragment, and (unless allowed) no
+    link-local or cloud metadata host. DNS is not consulted here; cmd_probe re-checks resolved addresses."""
     if any(ch in (url or "") for ch in ("\r", "\n", "\x00")):
         return None, "URL must not contain control characters"
     try:
@@ -6843,6 +6897,10 @@ def validate_probe_url(url: str):
         u.port
     except ValueError:
         return None, "invalid port"
+    if not allow_link_local:
+        reason = probe_host_block_reason(u.hostname)
+        if reason:
+            return None, "%s; refusing to probe it (pass --allow-link-local only if the owner really means it)" % reason
     return u, ""
 
 
@@ -7124,7 +7182,8 @@ def render_probe_md(rec: dict) -> str:
 def cmd_probe(args) -> int:
     target = resolve_target(args)
     out = find_report_dir(target, args.out)
-    u, err = validate_probe_url(args.authorized_url)
+    allow_ll = bool(getattr(args, "allow_link_local", False))
+    u, err = validate_probe_url(args.authorized_url, allow_link_local=allow_ll)
     if err:
         print("error: %s" % err, file=sys.stderr)
         return 2
@@ -7157,12 +7216,19 @@ def cmd_probe(args) -> int:
             print("error: not probed. After the owner authorises this URL and window, re-run with --yes "
                   "(and ideally --authorized-by/--window).", file=sys.stderr)
             return 2
+    if not allow_ll:  # resolve once, before any connection: catches 0xA9FEA9FE, 2852039166, rebinding names
+        reason = probe_host_block_reason(u.hostname, resolve=True)
+        if reason:
+            print("error: %s; refusing to probe it (pass --allow-link-local only if the owner really means it)"
+                  % reason, file=sys.stderr)
+            return 2
     raw = out / "raw"
     raw.mkdir(parents=True, exist_ok=True)
     protect_dir(out)
     protect_dir(raw)
     consent = {"url": args.authorized_url, "authorized_by": args.authorized_by or "", "window": args.window or "",
-               "approved": iso_now(), "via": "--yes" if args.yes else "interactive", "requests": planned}
+               "approved": iso_now(), "via": "--yes" if args.yes else "interactive", "requests": planned,
+               "allow_link_local": allow_ll}
     save_json(raw / "_probe_consent.json", consent)
     timeout = max(1.0, float(args.timeout))
     tls, requests = {}, 0
@@ -7549,6 +7615,8 @@ def build_parser():
     p.add_argument("--yes", action="store_true", help="the owner has authorised this URL now (required when not interactive)")
     p.add_argument("--timeout", type=float, default=10, help="per-connection timeout in seconds (default 10)")
     p.add_argument("--no-http-redirect-check", action="store_true", help="skip the plain-HTTP redirect request")
+    p.add_argument("--allow-link-local", action="store_true",
+                   help="allow link-local / cloud metadata hosts (169.254.0.0/16, fe80::/10, metadata.google.internal, ...)")
     p.set_defaults(func=cmd_probe)
 
     p = sub.add_parser("new-finding", help="append one finding and render its Markdown")
