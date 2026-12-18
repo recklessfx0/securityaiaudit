@@ -683,6 +683,32 @@ class UserController {
         self.assertEqual(summ["patches"]["attached"], 2)
         self.assertEqual(summ["patches"]["apply_cleanly"], 2)
 
+    def test_doctor_reports_health_without_writing(self):
+        p = self.run_cli("doctor", ".", "--json")
+        rep = json.loads(p.stdout)
+        checks = {c["id"]: c for c in rep["checks"]}
+        self.assertTrue(rep["ok"], rep)
+        self.assertEqual(set(checks), {"python", "encoding", "git", "pack", "scanners", "mcp", "target"})
+        self.assertEqual(checks["pack"]["status"], "ok")
+        self.assertIn("no audit yet", checks["target"]["detail"])
+        self.assertFalse((self.proj / "security-audit-report").exists())
+        self.assertIn("Ready", self.run_cli("doctor", ".").stdout)
+        self.init()
+        self.assertIn("audit in progress", self.run_cli("doctor", ".").stdout)
+        # a damaged copy of the pack fails with a hint (exit 1)
+        broken = self.root / "pack-copy" / "security-audit"
+        shutil.copytree(HERE.parent, broken, ignore=shutil.ignore_patterns("__pycache__", "audit-test-*", "evals"))
+        (broken / "modules.json").write_text("{not json", encoding="utf-8")
+        (broken / "SKILL.md").unlink()
+        p = subprocess.run([sys.executable, "-I", str(broken / "tooling" / "audit.py"), "doctor", str(self.proj),
+                            "--json"], capture_output=True, text=True, encoding="utf-8", timeout=60)
+        self.assertEqual(p.returncode, 1, p.stderr)
+        pack = {c["id"]: c for c in json.loads(p.stdout)["checks"]}["pack"]
+        self.assertEqual(pack["status"], "fail")
+        self.assertIn("missing SKILL.md", pack["detail"])
+        self.assertIn("invalid JSON modules.json", pack["detail"])
+        self.assertEqual({c["id"]: c for c in json.loads(p.stdout)["checks"]}["mcp"]["status"], "info")
+
     def test_signal_hygiene_comment_sinks_zero_hotspots_and_patch_overlap(self):
         sys.path.insert(0, str(HERE))
         try:
