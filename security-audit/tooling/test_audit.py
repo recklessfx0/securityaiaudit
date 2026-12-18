@@ -731,6 +731,48 @@ class UserController {
         self.run_cli("finish", ".", "--html", expect=None)
         self.assertTrue((report / "REPORT.html").is_file())
 
+    def test_audit_py_is_a_thin_entry_point_over_audit_lib(self):
+        # audit.py only loads tooling/audit_lib (by file location) and re-exports it.
+        self.assertLess(len(AUDIT.read_text(encoding="utf-8").splitlines()), 150)
+        sys.path.insert(0, str(HERE))
+        try:
+            import audit
+        finally:
+            sys.path.pop(0)
+        lib = sys.modules["audit_lib"]
+        self.assertEqual(Path(lib.__file__).resolve().parent, HERE / "audit_lib")
+        self.assertIs(audit.validate_schema, lib.namespace["validate_schema"])
+        self.assertEqual(audit.PACK_DIR, HERE.parent)
+        # every part sees every other part's names, and `audit.X = fake` reaches all of them
+        deps = sys.modules["audit_lib.deps"]
+        orig = audit.http_json
+        try:
+            fake = lambda *a, **k: None  # noqa: E731
+            audit.http_json = fake
+            self.assertIs(deps.http_json, fake)
+            self.assertIs(sys.modules["audit_lib.cli"].http_json, fake)
+        finally:
+            audit.http_json = orig
+        self.assertIs(deps.http_json, orig)
+        # a look-alike audit_lib / part in the working directory is never imported, and the pack stays unwritten
+        planted = self.proj / "audit_lib"
+        planted.mkdir()
+        for name in ("__init__.py", "core.py", "cli.py"):
+            (planted / name).write_text("raise SystemExit('planted module ran')\n", encoding="utf-8")
+        (self.proj / "core.py").write_text("raise SystemExit('planted module ran')\n", encoding="utf-8")
+        cache = HERE / "audit_lib" / "__pycache__"
+        had_cache = cache.exists()
+        p = self.run_cli("--version")
+        self.assertIn("audit.py", p.stdout)
+        p = self.run_cli("modules", ".")
+        self.assertNotIn("planted", p.stdout + p.stderr)
+        if not had_cache:
+            self.assertFalse(cache.exists(), "audit.py wrote bytecode into the pack")
+        # hint commands still name audit.py, not a part file
+        self.init()
+        p = self.run_cli("status", ".")
+        self.assertNotIn("audit_lib", p.stdout)
+
     def test_doctor_reports_health_without_writing(self):
         p = self.run_cli("doctor", ".", "--json")
         rep = json.loads(p.stdout)

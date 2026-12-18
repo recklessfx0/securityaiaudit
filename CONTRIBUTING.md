@@ -13,6 +13,10 @@ eval cases, documentation, and bug fixes are welcome.
   systems.
 - Treat the pack's deliberately vulnerable eval files as fixtures; keep them fake and clearly separated.
 - Keep the project dependency-free: `audit.py` must remain Python 3.8+ standard library only.
+- `audit.py` is a thin entry point; the code lives in `security-audit/tooling/audit_lib/`, one file per topic
+  (`scan.py`, `validate.py`, `render.py`, `probe.py`, ...). The parts share one namespace (see
+  `audit_lib/__init__.py`), so add code to the part that fits its topic, define each name in one part only
+  (`check-pack.py` checks this), and register a new part in `PARTS` in the order it needs to load.
 
 ## Development setup
 
