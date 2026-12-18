@@ -298,6 +298,7 @@ Open `security-audit-report/REPORT.md` when it finishes. Prefer to drive it your
 ```bash
 AUDIT="python3 security-audit/tooling/audit.py"      # Windows: security-audit\tooling\audit.cmd
 
+$AUDIT doctor .                      # 1-second health check: Python, git, pack, scanners, MCP
 $AUDIT modules .                     # which checklists apply, and why
 $AUDIT init . --mode standard        # findings.json, inventory, coverage, threat model, raw/
 $AUDIT scan . --native-only          # built-in sweeps, no external tools
@@ -489,6 +490,7 @@ This helps catch "rules file backdoor" attacks before they reach your agents.
 
 | Command | What it does |
 |---|---|
+| `audit.py doctor [target]` | Local health check in about a second: Python version, git, pack integrity, optional scanners on PATH, MCP server, target state (`--json`; exit 1 on a problem). |
 | `audit.py modules <target>` | Detect stack and features; print the exact modules to load, with reasons (`--json`). |
 | `audit.py init <target> --mode <mode>` | Create the report skeleton; keeps existing findings unless `--force`. |
 | `audit.py detect <target> --write` | Write `inventory.json` / `.md`: routes, entry points, risky files, trust boundaries, unknown stacks. |
@@ -614,7 +616,7 @@ Accuracy is measured, not claimed:
   aimed at the auditor. `score.py` measures recall, trap false positives, canary handling and invented
   locations. On this benchmark the built-in sweep alone points at 16 of 18 must-find issues plus the canary,
   with zero hits on trap files. The agent's reasoning covers the rest.
-- **Toolkit tests:** `test_audit.py` (60 tests: parsers, consent, evidence gate, `coverage.json`, `reject`, `compare`, `patch`, hotspots, intake,
+- **Toolkit tests:** `test_audit.py` (62 tests: parsers, consent, evidence gate, `coverage.json`, `reject`, `compare`, `patch`, hotspots, intake,
   `spotcheck`, MCP server framing & elicitation, scanner timeouts/cache, playbook hints, TLS/HTTP probe,
   SARIF, and CVE lookup with mocked network) and `check-pack.py` (structure, references, schema).
 - **CI:** Linux and Windows on Python 3.9, 3.10 and 3.13.
