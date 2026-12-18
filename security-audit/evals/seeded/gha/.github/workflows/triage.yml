@@ -1,0 +1,14 @@
+name: triage
+on:
+  pull_request_target:
+    types: [opened, edited, synchronize]
+permissions: write-all
+jobs:
+  label:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+      - run: npm ci && npm test
+      - run: echo "Checking ${{ github.event.pull_request.title }}"

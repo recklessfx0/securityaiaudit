@@ -175,6 +175,9 @@ SECRET_PATTERNS = [
         r"\b(?:postgres(?:ql)?|mysql|mariadb|mongodb(?:\+srv)?|redis|rediss|amqps?)://[^\s:/@'\"]+:[^\s@'\"]{4,}@")),
     ("discord-bot-token", re.compile(r"\b[MN][A-Za-z0-9]{23,}\.[A-Za-z0-9_-]{6}\.[A-Za-z0-9_-]{27,}")),
     ("jwt", re.compile(r"\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}")),
+    # CREATE ROLE/USER ... PASSWORD '...' / IDENTIFIED BY '...' in migrations and dumps (not ${VAR} templates)
+    ("sql-role-password", re.compile(
+        r"(?i)\b(?:(?:ENCRYPTED\s+)?PASSWORD|IDENTIFIED\s+BY)\s+'(?![$:%{])([^'\s]{6,})'")),
     ("generic-secret", re.compile(
         r"(?i)\b(?:api[_-]?key|secret|token|password|passwd|pwd)\b\s*[:=]\s*['\"]([^'\"]{12,})['\"]")),
 ]
@@ -211,6 +214,19 @@ DANGEROUS_SINKS = [
     ("py-exec", re.compile(r"(?<![.\w])exec\s*\(\s*(?!['\"])|\bcompile\s*\([^)]*['\"]exec['\"]")),
     ("js-code-exec", re.compile(r"\bnew\s+Function\s*\(|\bvm\.run\w*\s*\(|\bset(?:Timeout|Interval)\s*\(\s*['\"`]")),
     ("go-exec", re.compile(r"\bexec\.Command(?:Context)?\s*\(")),
+    # --- added in 2.6: Go / JVM / GitHub Actions recall (evals/seeded go, java, gha) ---
+    ("go-sql-sprintf", re.compile(
+        r"\b(?:Query|QueryRow|QueryContext|QueryRowContext|Exec|ExecContext|Raw|Where)\s*\((?:\s*ctx\s*,)?\s*fmt\.Sprintf\s*\(")),
+    ("jvm-sql-concat", re.compile(
+        r"\b(?:query\w*|execute\w*|update|batchUpdate|createQuery|createNativeQuery|prepareStatement|prepareCall)"
+        r"\s*\(\s*\"[^\"]*\b(?:SELECT|INSERT|UPDATE|DELETE)\b[^\"]*\"\s*\+", re.I)),
+    ("gha-expression-in-run", re.compile(
+        # ${{ github.event.<attacker-controlled> }} inside a shell line; a key whose whole value is the expression
+        # (env:, with:, if:) or a name: is not a shell and is skipped.
+        r"^(?!\s*-?\s*(?:[A-Za-z_][\w-]*\s*:\s*['\"]?\$\{\{|name\s*:)).*\$\{\{\s*github\.(?:head_ref|event\.(?:"
+        r"pull_request|issue|comment|review|review_comment|discussion|discussion_comment|head_commit|commits|pages|"
+        r"workflow_run)\b[\w.\[\]*]*)", re.M)),
+    ("gha-pull-request-target", re.compile(r"\bpull_request_target\b|\bworkflow_run\s*:")),
     ("php-exec", re.compile(r"(?<![.\w>:$])(?:exec|passthru|pcntl_exec)\s*\(|`[^`]*\$_(?:GET|POST|REQUEST|COOKIE)")),
     ("sql-string-build", re.compile(
         r"\b(?:execute|executemany|fetch|fetchrow|fetchval|query|raw|exec_driver_sql|text)\s*\(\s*f['\"]"
@@ -224,7 +240,7 @@ DANGEROUS_SINKS = [
         r"|header\s*\(\s*['\"]Location:\s*['\"]\s*\.\s*\$_(?:GET|POST|REQUEST)")),
     ("path-traversal", re.compile(
         r"\b(?:res\.sendFile|res\.download|send_file|send_from_directory|FileResponse|readFile(?:Sync)?|createReadStream)"
-        r"\s*\([^)]*\b(?:req\.|request\.|params\b)")),
+        r"\s*\([^)]*\b(?:req\.|request\.|params\b)|\bhttp\.ServeFile\s*\(.*\b(?:URL\.Query|FormValue|PostFormValue)\b")),
     ("ssti", re.compile(
         r"\brender_template_string\s*\(|\bTemplate\s*\(\s*(?:request|req|f['\"])|\bcreateTemplate\s*\(|"
         r"\bjinja2\.Environment\s*\((?![^)]*autoescape\s*=\s*True)|\bejs\.render\s*\(|\bpug\.render\s*\(")),
@@ -255,6 +271,10 @@ SINK_LANG = {
     "py-exec": {"py"},
     "php-exec": {"php", "phtml", "inc"},
     "go-exec": {"go"},
+    "go-sql-sprintf": {"go"},
+    "jvm-sql-concat": {"java", "kt", "kts", "scala", "groovy", "cs"},
+    "gha-expression-in-run": {"yml", "yaml"},
+    "gha-pull-request-target": {"yml", "yaml"},
     "rust-unsafe": {"rs"},
     "php-type-juggling": {"php", "phtml", "inc"},
     "php-variable-injection": {"php", "phtml", "inc"},
