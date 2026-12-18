@@ -12,6 +12,7 @@ methodology.
 
 | Tool | audit.py | Notes |
 |---|---|---|
+| `doctor` | `doctor <t> --json` | read only: environment and pack health |
 | `detect` | `detect <t> --json` | read only: stack, entry points and ranked hotspots; writes nothing |
 | `modules` | `modules <t> --json` | read only |
 | `tools_catalog` | `tools --json [--installed]` | read only, nothing runs |

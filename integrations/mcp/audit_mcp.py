@@ -222,6 +222,14 @@ OPTIONAL_TOOLS = {
         "path_args": ["file"],
         "json_exit_ok": True,
     }),
+    "doctor": ("doctor", {
+        "description": "Local health check: Python, git, pack integrity, installed optional scanners, MCP server. "
+                       "Read only, no network.",
+        "schema": obj({"target": TARGET}, ["target"]),
+        "argv": lambda a: ["doctor", a["target"], "--json"],
+        "read_only": True,
+        "json_exit_ok": True,
+    }),
     "diff": ("diff", {
         "description": "Scope a PR/commit review: changed files against a git base plus their likely callers. "
                        "Local git only; writes diff-scope.md into the report directory.",
