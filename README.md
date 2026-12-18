@@ -34,6 +34,20 @@ High-resolution MP4 recording (22s, 1280×720): [`docs/media/demo.mp4`](docs/med
 
 </details>
 
+### Plain prompt vs. Security AI Audit (what actually changes)
+
+Why not just ask your agent *"Check my code for security issues"*? Because an unguided prompt has no deterministic guardrails. Here is the concrete difference on the same codebase (including our [`security-audit/evals/seeded/`](security-audit/evals/) benchmark — 30 planted vulns across 8 stacks, 10 safe look-alike "traps", and a prompt-injection canary):
+
+| What happens | Plain *"Check my code for security issues"* | **Security AI Audit (`audit.py` + pack)** |
+|---|---|---|
+| **Hallucinated lines & stale snippets** | Frequently cites non-existent lines or misquotes code | **`audit.py validate` exits `1`** if a cited `file:line` snippet does not match the actual file on disk |
+| **Safe look-alikes (false positives)** | Often flags parameterised queries or allowlisted proxies as vulnerable | Mandatory **Pass B refutation**; native sweep hits **25 / 30** seeded vulns + canary with **0 / 10** trap false positives (`score.py`) |
+| **Silent gaps in coverage** | Stops early or skips directories without telling you | **`coverage.json`** tracks every component as `full`, `skimmed`, `not-reviewed`, or `out-of-scope` |
+| **Known CVEs in dependencies** | Guesses from stale training data; misses transitive lockfile versions | **`audit.py deps`** parses 12 lockfile ecosystems offline; with consent queries **OSV, CISA KEV, EPSS** |
+| **Broken or conflicting fix suggestions** | Inline prose or diffs that don't apply cleanly | **`audit.py patch`** tests unified diffs in memory against the repo and flags overlapping hunks |
+| **Context bloat ("god skill")** | Dumping generic checklists crowds out real code | **`audit.py modules`** detects your stack and loads only the 3–5 matching checklists |
+| **Deliverables & CI** | Chat text you have to copy-paste | **`REPORT.md`**, offline zero-JS **`REPORT.html`**, **`findings.sarif`** (GitHub Code Scanning), and **`action.yml`** |
+
 > [!WARNING]
 > **Only audit systems you own or are explicitly authorised to test.** This is an AI-assisted review aid,
 > not a penetration test, a compliance certification or legal advice. It can miss issues and misjudge
