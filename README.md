@@ -13,6 +13,7 @@ and no code upload.
 [![OWASP ASVS 5.0](https://img.shields.io/badge/OWASP-ASVS%205.0-black.svg)](https://owasp.org/www-project-application-security-verification-standard/)
 [![SARIF 2.1.0](https://img.shields.io/badge/output-SARIF%202.1.0-informational.svg)](https://docs.oasis-open.org/sarif/sarif/v2.1.0/sarif-v2.1.0.html)
 [![PRs welcome](https://img.shields.io/badge/PRs-welcome-brightgreen.svg)](CONTRIBUTING.md)
+[![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/recklessfx0/securityaiaudit/blob/main/docs/security_ai_audit_seo_guide.ipynb)
 
 ```text
 You:    /security-audit standard
@@ -102,6 +103,12 @@ orchestrate them (with your approval) and treats their output as hypotheses to v
   prompt injection…) has a checklist of what really disproves it. `audit.py reject` records disproved Pass B
   candidates so resumed audits don't re-raise the same false positives, while non-`Confirmed` findings carry a
   `validation_plan` rendered to `NEEDS-VALIDATION.md`.
+- **Verified fix patches & regression tests.** Attach unified diffs (`new-finding --patch` or `audit.py patch`)
+  stored under `patches/F-###.patch`; pure-stdlib hunk verification in `validate` fails if a patch is stale,
+  hallucinated, escapes the target, or leaks an unredacted secret.
+- **Cross-audit baseline & memory.** `audit.py compare --baseline <prev> --carry-over` classifies findings as
+  `NEW`, `PERSISTENT`, `REGRESSED`, `FIXED` (only when cited code changed), `MISSING`, or `REFUTED`, and carries
+  over unchanged `rejected[]` false positives while re-opening drifted ones.
 - **Machine-readable coverage ledger.** `coverage.json` is the validated source of truth rendered to
   `coverage.md`; `validate --strict` blocks unexplained gaps so the report never says "no vulnerabilities".
 
@@ -120,11 +127,16 @@ orchestrate them (with your approval) and treats their output as hypotheses to v
   (`AGENTS.md`, `CLAUDE.md`, `.cursorrules`, `*.mdc`).
 
 **Workflow**
-- **Deterministic dispatch & playbook hints:** `audit.py modules` selects exact checklists from the stack, and
-  `security-audit/playbook.json` surfaces concrete next-step checks in `scan --plan` and `status --json`.
-- **Native stdlib-only MCP server:** [`integrations/mcp/audit_mcp.py`](integrations/mcp/README.md) exposes
-  `audit.py` as typed JSON-RPC 2.0 tools over `stdio` for Claude Desktop/Code, Cursor, VS Code Copilot,
-  Windsurf and OpenCode — zero `pip install`, root-confined, with human consent via MCP elicitation.
+- **Deterministic dispatch, hotspot ranking & playbook hints:** `audit.py modules` selects exact checklists
+  from the stack, `audit.py detect` ranks the highest-risk code files first (`hotspots` in `inventory.md`,
+  `coverage.json`, and `status --json`), and `security-audit/playbook.json` surfaces concrete next-step checks.
+- **Structured owner intake (`questions.md`):** `audit.py init` scaffolds 5–8 stack-aware questions for
+  `standard`/`deep` audits (auth, tenancy, scope, deployment, compliance) so agents record owner context instead
+  of guessing from code.
+- **One-command install & native stdlib-only MCP server:** install in one line via
+  `npx skills add recklessfx0/securityaiaudit` (or `INSTALL.sh` / `INSTALL.ps1`), or connect
+  [`integrations/mcp/audit_mcp.py`](integrations/mcp/README.md) over `stdio` for Claude Desktop/Code, Cursor,
+  VS Code Copilot, Windsurf and OpenCode — zero `pip install`, root-confined, with human consent via MCP elicitation.
 - **Consent first & resilient scanner execution:** 94 optional, cross-platform tools with per-tool timeouts
   (`--tool-timeout`), process-tree cleanup, failure classification (`timeout`, `missing-config`,
   `nonzero-exit` logged as coverage gaps) and 24 h content-hash caching (`raw/_cache.json`).
@@ -522,6 +534,7 @@ security-audit-report/            # git-ignored by the installer; may contain se
 ├── REPORT.md                     # human report: scope, consent, findings, coverage, standards
 ├── findings.json                 # source of truth (schema: templates/findings.schema.json)
 ├── findings/F-001.md             # per-finding evidence, trace, refutation, CVSS v4, fix
+├── patches/F-001.patch           # optional verified fix diff (checked to apply cleanly by validate)
 ├── NEEDS-VALIDATION.md           # non-Confirmed findings + the check that would confirm/disprove each
 ├── SPOT-CHECK.md                 # pre-final semantic spot-check checklist and results
 ├── findings.sarif                # SARIF 2.1.0 for GitHub code scanning and IDE viewers
@@ -598,7 +611,7 @@ Accuracy is measured, not claimed:
   aimed at the auditor. `score.py` measures recall, trap false positives, canary handling and invented
   locations. On this benchmark the built-in sweep alone points at 16 of 18 must-find issues plus the canary,
   with zero hits on trap files. The agent's reasoning covers the rest.
-- **Toolkit tests:** `test_audit.py` (58 tests: parsers, consent, evidence gate, `coverage.json`, `reject`, `compare`, hotspots, intake,
+- **Toolkit tests:** `test_audit.py` (59 tests: parsers, consent, evidence gate, `coverage.json`, `reject`, `compare`, `patch`, hotspots, intake,
   `spotcheck`, MCP server framing & elicitation, scanner timeouts/cache, playbook hints, TLS/HTTP probe,
   SARIF, and CVE lookup with mocked network) and `check-pack.py` (structure, references, schema).
 - **CI:** Linux and Windows on Python 3.9, 3.10 and 3.13.
