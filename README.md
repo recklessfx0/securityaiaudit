@@ -130,7 +130,9 @@ orchestrate them (with your approval) and treats their output as hypotheses to v
 **Workflow**
 - **Deterministic dispatch, hotspot ranking & playbook hints:** `audit.py modules` selects exact checklists
   from the stack, `audit.py detect` ranks the highest-risk code files first (`hotspots` in `inventory.md`,
-  `coverage.json`, and `status --json`), and `security-audit/playbook.json` surfaces concrete next-step checks.
+  `coverage.json`, and `status --json`; test files that score 0 are left out), and `security-audit/playbook.json`
+  surfaces concrete next-step checks. The native dangerous-sink sweep skips pure `//`, `#` and `--` comment
+  lines (secrets in comments are still reported).
 - **Structured owner intake (`questions.md`):** `audit.py init` scaffolds 5–8 stack-aware questions for
   `standard`/`deep` audits (auth, tenancy, scope, deployment, compliance) so agents record owner context instead
   of guessing from code.
