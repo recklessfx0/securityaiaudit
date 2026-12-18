@@ -25,7 +25,7 @@ methodology.
 | `status` | `status <t> --json` | resume point |
 | `scan_run` | `scan <t> --run --tools …` | **owner approval required** (see below) |
 | `deps_online` | `deps <t> --online` | **owner approval required**: sends package names+versions |
-| `coverage`, `reject`, `spotcheck` | same names | only offered when the installed `audit.py` has them |
+| `coverage`, `reject`, `compare`, `spotcheck` | same names | only offered when the installed `audit.py` has them; `compare`'s `baseline` path must also be inside a `--root` |
 
 ## Safety model
 

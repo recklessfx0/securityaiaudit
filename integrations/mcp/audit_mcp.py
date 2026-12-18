@@ -183,6 +183,18 @@ OPTIONAL_TOOLS = {
         "argv": lambda a: ["reject", a["target"]] + opt(a, "candidate") + opt(a, "file") + opt(a, "line")
         + opt(a, "rule") + opt(a, "reason") + opt(a, "reviewer"),
     }),
+    "compare": ("compare", {
+        "description": "Classify findings against a previous audit (NEW / PERSISTENT / REGRESSED / FIXED / MISSING "
+                       "/ REFUTED). carry_over imports the baseline's refutations whose cited code is unchanged "
+                       "and re-opens the rest. Omit baseline to re-show the recorded comparison.",
+        "schema": obj({"target": TARGET,
+                       "baseline": {"type": "string",
+                                    "description": "previous findings.json or report directory (inside a root)"},
+                       "carry_over": {"type": "boolean"}}, ["target"]),
+        "argv": lambda a: ["compare", a["target"], "--json"] + opt(a, "baseline")
+        + (["--carry-over"] if a.get("carry_over") else []),
+        "path_args": ["baseline"],
+    }),
     "spotcheck": ("spotcheck", {
         "description": "Pre-final semantic spot-check: list the sample or record pass/fail for findings.",
         "schema": obj({"target": TARGET, "record": arr("finding ids"),
@@ -411,14 +423,18 @@ class Server:
 
     # -- tools ---------------------------------------------------------------
     def resolve_target(self, raw) -> str:
+        p = self.resolve_inside(raw, "target")
+        if not p.is_dir():
+            raise ToolError("target %s is not a directory" % p)
+        return str(p)
+
+    def resolve_inside(self, raw, what: str) -> Path:
         base = self.roots[0]
         p = Path(raw)
         p = (p if p.is_absolute() else base / p).resolve()
         if not any(p == r or r in p.parents for r in self.roots):
-            raise ToolError("target %s is outside the allowed roots (%s)" % (p, ", ".join(map(str, self.roots))))
-        if not p.is_dir():
-            raise ToolError("target %s is not a directory" % p)
-        return str(p)
+            raise ToolError("%s %s is outside the allowed roots (%s)" % (what, p, ", ".join(map(str, self.roots))))
+        return p
 
     def call(self, params):
         name = params.get("name")
@@ -432,6 +448,12 @@ class Server:
         args = dict(args)
         if not spec.get("no_target"):
             args["target"] = self.resolve_target(args["target"])
+        for key in spec.get("path_args") or ():   # other paths the tool reads stay inside the roots too
+            if args.get(key):
+                p = self.resolve_inside(args[key], key)
+                if not p.exists():
+                    raise ToolError("%s %s does not exist" % (key, p))
+                args[key] = str(p)
         if spec.get("consent"):
             refusal = self.ask_consent(spec["consent"], args)
             if refusal:

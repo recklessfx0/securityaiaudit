@@ -33,6 +33,7 @@ $AUDIT probe <target> --authorized-url URL --yes   # owner-authorised, read-only
 $AUDIT coverage <target> --set <path> --status full|skimmed|not-reviewed|out-of-scope [--reason ...]
 $AUDIT new-finding <target> ...         # one finding as soon as it has a trace (+ --validation-plan)
 $AUDIT reject <target> ...              # a candidate Pass B disproved, with the reason (kept for resumes)
+$AUDIT compare <target> --baseline <prev report> --carry-over   # follow-up audit: NEW/PERSISTENT/REGRESSED/FIXED/MISSING
 $AUDIT spotcheck <target> [--record F-### --result pass|fail]   # pre-final semantic spot-check
 $AUDIT validate <target>                # schema + file:line evidence + secret redaction + consistency
 $AUDIT finish <target>                  # validate + learn + render + summary.json

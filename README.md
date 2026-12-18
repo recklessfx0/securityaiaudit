@@ -476,6 +476,7 @@ This helps catch "rules file backdoor" attacks before they reach your agents.
 | `audit.py coverage <target> [--set <path> --status …]` | Show or update the coverage ledger (`coverage.json` → `coverage.md`; requires `--reason` for gaps). |
 | `audit.py new-finding <target> …` | Append one finding (auto-captures cited code; supports `--validation-plan`) and render its Markdown. |
 | `audit.py reject <target> [--list \| --candidate …]` | Record or list Pass B disproved candidates so resumed audits skip known false positives. |
+| `audit.py compare <target> --baseline <prev report> [--carry-over]` | Follow-up audits: classify findings as NEW / PERSISTENT / REGRESSED / FIXED / MISSING / REFUTED against a previous report, and carry over refutations whose code is unchanged. Rendered into `REPORT.md` and `summary.json`. |
 | `audit.py spotcheck <target> [--record F-### --result …]` | Pre-final semantic spot-check sampling P0/P1 + next findings (`SPOT-CHECK.md`). |
 | `audit.py validate <target> [--strict]` | Evidence gate: schema, file/line, snippet anchor, trace refs, CWE/OWASP/CVSS, coverage, spot-check, secrets. |
 | `audit.py render <target>` | Generate `REPORT.md`, `findings/F-###.md`, `NEEDS-VALIDATION.md`, `coverage.md` and `findings.sarif`. |
@@ -550,7 +551,7 @@ Findings map to recognised standards, so they slot into existing security progra
 
 | Action | Network | What is sent |
 |---|---|---|
-| `modules`, `init`, `scan --native-only`, `db`, `coverage`, `reject`, `spotcheck`, `validate`, `render`, `finish` | none | nothing |
+| `modules`, `init`, `scan --native-only`, `db`, `coverage`, `reject`, `compare`, `spotcheck`, `validate`, `render`, `finish` | none | nothing |
 | `deps` (default) | none | nothing |
 | `deps --online` *(asks first)* | api.osv.dev, api.first.org, cisa.gov | package names + versions; CVE IDs; KEV list is downloaded |
 | `deps --online --euvd` | + euvdservices.enisa.europa.eu | CVE IDs |
@@ -582,7 +583,7 @@ Accuracy is measured, not claimed:
   aimed at the auditor. `score.py` measures recall, trap false positives, canary handling and invented
   locations. On this benchmark the built-in sweep alone points at 16 of 18 must-find issues plus the canary,
   with zero hits on trap files. The agent's reasoning covers the rest.
-- **Toolkit tests:** `test_audit.py` (53 tests: parsers, consent, evidence gate, `coverage.json`, `reject`,
+- **Toolkit tests:** `test_audit.py` (56 tests: parsers, consent, evidence gate, `coverage.json`, `reject`, `compare`, hotspots,
   `spotcheck`, MCP server framing & elicitation, scanner timeouts/cache, playbook hints, TLS/HTTP probe,
   SARIF, and CVE lookup with mocked network) and `check-pack.py` (structure, references, schema).
 - **CI:** Linux and Windows on Python 3.9, 3.10 and 3.13.

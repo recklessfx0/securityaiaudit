@@ -729,6 +729,106 @@ class UploadController {
         row = next(c for c in cov["components"] if c["path"] == "app/Http/Controllers/AdminController.php")
         self.assertEqual(row["status"], "full")
 
+    def add_key_finding(self):
+        return self.run_cli("new-finding", ".", "--title", "Hard-coded cloud access key", "--priority", "P1",
+                            "--status", "Confirmed", "--cwe", "CWE-798", "--owasp", "A04",
+                            "--file", "config/keys.php", "--line", "2",
+                            "--trace", "keys.php:2 - literal key assigned",
+                            "--trace", "keys.php:2 - shipped in the repository",
+                            "--refutation", "checked for env lookups and vault indirection; none",
+                            "--impact", "anyone with the repo can use the cloud account",
+                            "--fix", "rotate the key and load it from the environment")
+
+    def snapshot_report(self, name):
+        dest = self.root / name
+        shutil.copytree(self.proj / "security-audit-report", dest)
+        shutil.rmtree(self.proj / "security-audit-report")
+        return dest
+
+    def test_compare_classifies_against_baseline_and_carries_over_refutations(self):
+        # --- audit 1: two findings, two refutations
+        self.init()
+        self.add_finding()                      # F-001 SQLi in UserController.php:5
+        self.add_key_finding()                  # F-002 key in config/keys.php:2
+        self.run_cli("reject", ".", "--candidate", "route parameter reaches a query", "--file", "routes/web.php",
+                     "--line", "3", "--rule", "dangerous-sink:db-query", "--reason", "only an int-cast id reaches it")
+        self.run_cli("reject", ".", "--candidate", "dynamic require of autoload", "--file", "public/index.php",
+                     "--line", "2", "--rule", "dangerous-sink:dynamic-include", "--reason", "constant path, no input")
+        prev = self.snapshot_report("audit-1")
+
+        # --- code changes between audits: key removed, index.php edited, controller untouched
+        write(self.proj / "config" / "keys.php", "<?php\n$key = getenv('CLOUD_KEY');\n")
+        write(self.proj / "public" / "index.php", "<?php\nrequire $_GET['boot'];\n")
+
+        # --- audit 2
+        self.init()
+        self.run_cli("compare", ".", expect=2)  # nothing recorded yet
+        self.run_cli("compare", ".", "--baseline", str(self.proj / "security-audit-report"), expect=2)  # itself
+        self.run_cli("new-finding", ".", "--title", "Request id trusted without authorisation", "--priority", "P2",
+                     "--status", "Probable", "--cwe", "CWE-639", "--owasp", "A01",
+                     "--file", "app/Http/Controllers/UserController.php", "--line", "4",
+                     "--trace", "UserController.php:4 - $_GET[id] read", "--trace", "no ownership check follows",
+                     "--refutation", "looked for policies and middleware; none", "--impact", "read other users",
+                     "--fix", "authorise the lookup")                                          # NEW
+        res = json.loads(self.run_cli("compare", ".", "--baseline", str(prev), "--carry-over", "--json").stdout)
+        by_class = {c: [r.get("id") or r.get("baseline_id") for r in res["items"] if r["class"] == c]
+                    for c in res["counts"]}
+        self.assertEqual(by_class["NEW"], ["F-001"])
+        self.assertEqual(by_class["MISSING"], ["F-001"])    # baseline F-001: code still there, not re-reported
+        self.assertEqual(by_class["FIXED"], ["F-002"])      # baseline F-002: cited line is gone
+        self.assertEqual(res["carried_over"], 1)
+        self.assertEqual([r["baseline_id"] for r in res["reopened"]], ["R-002"])
+        data = self.load_findings()
+        carried = [r for r in data["rejected"] if r.get("carried_from")]
+        self.assertEqual((carried[0]["file"], carried[0]["line"]), ("routes/web.php", 3))
+        self.assertTrue(carried[0]["carried_from"].startswith("R-001"))
+        # running carry-over again does not duplicate the import
+        self.run_cli("compare", ".", "--baseline", str(prev), "--carry-over")
+        self.assertEqual(len([r for r in self.load_findings()["rejected"] if r.get("carried_from")]), 1)
+
+        # MISSING and re-opened items are evidence-gate warnings: a final report needs a decision on each
+        val = json.loads(self.run_cli("validate", ".", "--json", expect=None).stdout)
+        self.assertTrue(any("baseline F-001" in w for w in val["warnings"]))
+        self.assertTrue(any("R-002" in w and "re-opened" in w for w in val["warnings"]))
+        self.run_cli("validate", ".", "--strict", expect=1)
+        status = json.loads(self.run_cli("status", ".", "--json").stdout)
+        self.assertEqual(status["comparison"]["counts"]["MISSING"], 1)
+        self.assertTrue(any("baseline items" in s for s in status["next"]))
+
+        # settle them: re-report the SQLi (PERSISTENT) and re-refute index.php after re-checking it
+        self.add_finding()
+        self.run_cli("reject", ".", "--candidate", "dynamic require of boot file", "--file", "public/index.php",
+                     "--line", "2", "--reason", "re-checked: still reachable, recorded separately for the test")
+        res = json.loads(self.run_cli("compare", ".", "--json").stdout)
+        self.assertEqual(res["counts"]["PERSISTENT"], 1)
+        self.assertEqual(res["counts"]["MISSING"], 0)
+        self.assertEqual(res["reopened"], [])
+        val = json.loads(self.run_cli("validate", ".", "--json", expect=None).stdout)
+        self.assertFalse([w for w in val["warnings"] if "baseline" in w])
+
+        # REPORT.md and summary.json carry the comparison; SARIF keeps the same fingerprint as compare
+        self.run_cli("render", ".")
+        report = (self.proj / "security-audit-report" / "REPORT.md").read_text(encoding="utf-8")
+        self.assertIn("### Changes since the previous audit", report)
+        self.assertRegex(report, r"\| FIXED \| - \| F-002 \| P1 \| Hard-coded cloud access key \|")
+        summary = json.loads((self.proj / "security-audit-report" / "summary.json").read_text(encoding="utf-8"))
+        self.assertEqual(summary["comparison"]["ids"]["FIXED"], ["F-002"])
+        sarif = json.loads((self.proj / "security-audit-report" / "findings.sarif").read_text(encoding="utf-8"))
+        fps = {r["properties"]["findingId"]: r["partialFingerprints"]["securityaiaudit/v1"]
+               for r in sarif["runs"][0]["results"]}
+        persistent = next(r for r in res["items"] if r["class"] == "PERSISTENT")
+        self.assertEqual(fps[persistent["id"]], persistent["fingerprint"])
+
+        # --- audit 3: the key comes back after audit 2 no longer reported it -> REGRESSED
+        prev2 = self.snapshot_report("audit-2")
+        write(self.proj / "config" / "keys.php", "<?php\n$key = 'AKIAQRSTUVWXYZABCDEF';\n")
+        self.init()
+        self.add_key_finding()
+        res = json.loads(self.run_cli("compare", ".", "--baseline", str(prev2), "--json").stdout)
+        regressed = [r for r in res["items"] if r["class"] == "REGRESSED"]
+        self.assertEqual([r["baseline_id"] for r in regressed], ["F-002"])
+        self.assertEqual(regressed[0]["matched_by"], "title")   # the snippet changed; CWE + file + title match
+
     def test_pack_and_agent_dirs_are_never_audited(self):
         # An installed pack contains deliberately vulnerable eval files; .claude contains the skill itself.
         write(self.proj / "security-audit" / "00-methodology.md", "# installed pack\n")
@@ -1271,6 +1371,18 @@ class McpServerTest(unittest.TestCase):
         err = self.call("status", target=str(self.root))["error"]
         self.assertIn("outside the allowed roots", err["message"])
         self.assertIn("outside", self.call("init", target="../")["error"]["message"])
+        # compare reads a second path (the baseline): it is confined to --root as well
+        outside = self.root / "old-report"
+        outside.mkdir()
+        write(outside / "findings.json", json.dumps({"schema": "security-audit-findings/2", "meta": {}, "findings": []}))
+        err = self.call("compare", target=".", baseline=str(outside))["error"]
+        self.assertIn("baseline", err["message"])
+        self.assertIn("outside the allowed roots", err["message"])
+        inside = self.proj / "old-report"
+        shutil.copytree(outside, inside)
+        r = self.call("compare", target=".", baseline="old-report")["result"]
+        self.assertFalse(r["isError"], r)
+        self.assertEqual(r["structuredContent"]["counts"]["NEW"], 2)
 
     def test_external_tools_need_human_approval_via_elicitation(self):
         self.start()

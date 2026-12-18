@@ -192,6 +192,23 @@ $AUDIT reject <target> --list      # read this first when resuming, before re-tr
 `new-finding` warns when a location was refuted before; `validate` warns when refuted code has changed
 since (re-check the refutation).
 
+**Follow-up audits.** If the target was audited before, right after `init` compare against the previous
+report so known issues and known false positives are not rediscovered from scratch:
+
+```bash
+$AUDIT compare <target> --baseline <previous security-audit-report/ or findings.json> --carry-over
+$AUDIT compare <target>            # re-show the classification at any time (also in REPORT.md, summary.json)
+```
+
+Findings are matched by line-independent fingerprint (first CWE + file + normalised snippet, the same one
+SARIF uses), falling back to CWE + file + title, and classified as `NEW`, `PERSISTENT`, `REGRESSED` (reported
+before the baseline, absent from it, back now), `FIXED` (only with evidence: the file or the cited snippet is
+gone), `MISSING` (not re-reported but the cited code is unchanged) or `REFUTED` (a `rejected[]` entry now
+covers it). `--carry-over` imports the baseline's refutations whose anchored snippet is unchanged
+(`carried_from`) and re-opens the rest. Each `MISSING` item and each re-opened refutation is a `validate`
+warning, so `validate --strict` blocks a final report until you re-record it with `new-finding` or refute it
+with `reject`. The classification is recomputed on every render, so add findings before or after `compare`.
+
 Rules that keep recall high and false positives low:
 - One finding per **root cause**; list every instance under `locations`/`trace`.
 - A framework guess is not a mitigation. Verify auto-escaping, parameterisation, auth middleware,

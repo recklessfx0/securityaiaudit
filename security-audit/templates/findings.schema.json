@@ -112,8 +112,27 @@
           "cwe": {"type": "array", "items": {"type": "string", "pattern": "^CWE-[0-9]+$"}},
           "reason": {"type": "string", "minLength": 10},
           "reviewer": {"type": "string"},
-          "date": {"type": "string"}
+          "date": {"type": "string"},
+          "carried_from": {"type": "string", "description": "baseline rejected id (and audit date) this entry was imported from by `compare --carry-over`"},
+          "carried": {"type": "string", "description": "date of the carry-over"}
         }
+      }
+    },
+    "baseline": {
+      "type": "object",
+      "description": "Previous audit recorded by `audit.py compare --baseline`. The NEW / PERSISTENT / REGRESSED / FIXED / MISSING / REFUTED classification is recomputed from this snapshot on every render, status and validate, so it never goes stale.",
+      "required": ["source", "findings"],
+      "properties": {
+        "source": {"type": "string"},
+        "sha256": {"type": "string"},
+        "project": {"type": "string"},
+        "date": {"type": "string"},
+        "commit": {"type": "string"},
+        "compared": {"type": "string"},
+        "findings": {"type": "array", "description": "line-independent snapshots of the baseline's findings", "items": {"type": "object", "required": ["fingerprint"], "properties": {"fingerprint": {"type": "string"}}}},
+        "history": {"type": "array", "description": "findings from audits before the baseline that the baseline no longer reported (a reappearance is REGRESSED)", "items": {"type": "object"}},
+        "carried_over": {"type": "array", "items": {"type": "object"}},
+        "reopened": {"type": "array", "description": "baseline refutations whose code changed or could not be verified; each needs a new reject or a finding", "items": {"type": "object"}}
       }
     }
   }
