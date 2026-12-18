@@ -69,11 +69,15 @@ if (-not (Test-Path -LiteralPath $Target -PathType Container)) {
     exit 1
 }
 $Target = (Resolve-Path -LiteralPath $Target).Path
-if ($Target.TrimEnd('\') -eq $Here.TrimEnd('\')) {
+# Windows paths are case-insensitive: compare ordinally ignoring case so c:\pack vs C:\Pack cannot slip past.
+$cmp = [System.StringComparison]::OrdinalIgnoreCase
+$targetNorm = [System.IO.Path]::GetFullPath($Target).TrimEnd('\', '/')
+$hereNorm = [System.IO.Path]::GetFullPath($Here).TrimEnd('\', '/')
+if ([string]::Equals($targetNorm, $hereNorm, $cmp)) {
     Write-Host "target is the pack itself; pick your project directory"
     exit 1
 }
-if ($Target.TrimEnd('\').StartsWith($Here.TrimEnd('\') + '\')) {
+if ($targetNorm.StartsWith($hereNorm + '\', $cmp) -or $targetNorm.StartsWith($hereNorm + '/', $cmp)) {
     Write-Host "target is inside the pack; pick a project directory outside $Here"
     exit 1
 }
