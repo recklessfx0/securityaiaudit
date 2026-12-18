@@ -4,6 +4,7 @@
 open-source, evidence-first security audit pack for LLM coding agents. It covers OWASP Top 10:2025, ASVS 5.0,
 CWE, CVSS v4, dependency CVE lookup (OSV, CISA KEV, EPSS) and SARIF output. It runs locally with no API key
 and no code upload.
+
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/media/owl-wallpaper.png">
   <source media="(prefers-color-scheme: light)" srcset="docs/media/owl-wallpaper-light.png">
