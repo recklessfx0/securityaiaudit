@@ -683,6 +683,80 @@ class UserController {
         self.assertEqual(summ["patches"]["attached"], 2)
         self.assertEqual(summ["patches"]["apply_cleanly"], 2)
 
+    def test_html_report_is_self_contained_and_escapes_repo_text(self):
+        self.init()
+        fix = self.root / "fix.diff"
+        write(fix, "--- a/app/Http/Controllers/UserController.php\n+++ b/app/Http/Controllers/UserController.php\n"
+                   "@@ -4,3 +4,3 @@\n         $id = $_GET['id'];\n"
+                   "-        $db->query(\"SELECT * FROM users WHERE id = $id\");\n"
+                   "+        $db->prepare(\"SELECT * FROM users WHERE id = ?\")->execute([$id]);\n     }\n")
+        self.run_cli(*self._finding_args("--patch", str(fix), "--title", "SQLi <script>alert(1)</script> lookup",
+                                         "--reference", "https://cwe.mitre.org/data/definitions/89.html",
+                                         "--reference", "javascript:alert(1)"))
+        report = self.proj / "security-audit-report"
+        self.run_cli("render", ".")
+        self.assertFalse((report / "REPORT.html").exists())  # opt-in
+        self.assertIn("REPORT.html", self.run_cli("render", ".", "--html").stdout)
+        page = (report / "REPORT.html").read_text(encoding="utf-8")
+        self.assertTrue(page.startswith("<!DOCTYPE html>"))
+        self.assertIn("Content-Security-Policy", page)
+        self.assertIn("default-src 'none'", page)
+        self.assertNotIn("<script", page.lower())
+        self.assertIn("SQLi &lt;script&gt;alert(1)&lt;/script&gt; lookup", page)
+        self.assertNotRegex(page, r"(?i)<(?:link|img|iframe|object|embed)\b|\bsrc=|@import|url\(")
+        self.assertIn('href="https://cwe.mitre.org/data/definitions/89.html"', page)
+        self.assertNotIn('href="javascript:', page)
+        self.assertIn('id="F-001"', page)
+        self.assertIn('href="#F-001"', page)  # P1 -> listed under top risks
+        self.assertIn('class="d-add"', page)
+        self.assertIn('class="d-del"', page)
+        self.assertIn("applies cleanly", page)
+        self.assertIn('<ol class="trace">', page)
+        self.assertIn("Coverage ledger", page)
+        self.assertIn("app/Http/Controllers/UserController.php", page)
+        self.assertIn("prefers-color-scheme:dark", page)
+        # a tampered patch path outside the report dir must never be inlined into REPORT.html
+        write(self.proj / "outside-secret.txt", "TOP_SECRET_OUTSIDE_REPORT_SENTINEL\n")
+        fj = report / "findings.json"
+        fdata = json.loads(fj.read_text(encoding="utf-8"))
+        fdata["findings"][0]["patch"] = "../outside-secret.txt"
+        fj.write_text(json.dumps(fdata, indent=2), encoding="utf-8")
+        self.run_cli("render", ".", "--html")
+        tampered = (report / "REPORT.html").read_text(encoding="utf-8")
+        self.assertNotIn("TOP_SECRET_OUTSIDE_REPORT_SENTINEL", tampered)
+        self.assertIn("patch path must be inside the report dir", tampered)
+        fdata["findings"][0]["patch"] = "patches/F-001.patch"
+        fj.write_text(json.dumps(fdata, indent=2), encoding="utf-8")
+        (report / "REPORT.html").unlink()
+        self.run_cli("finish", ".", "--html", expect=None)
+        self.assertTrue((report / "REPORT.html").is_file())
+
+    def test_doctor_reports_health_without_writing(self):
+        p = self.run_cli("doctor", ".", "--json")
+        rep = json.loads(p.stdout)
+        checks = {c["id"]: c for c in rep["checks"]}
+        self.assertTrue(rep["ok"], rep)
+        self.assertEqual(set(checks), {"python", "encoding", "git", "pack", "scanners", "mcp", "target"})
+        self.assertEqual(checks["pack"]["status"], "ok")
+        self.assertIn("no audit yet", checks["target"]["detail"])
+        self.assertFalse((self.proj / "security-audit-report").exists())
+        self.assertIn("Ready", self.run_cli("doctor", ".").stdout)
+        self.init()
+        self.assertIn("audit in progress", self.run_cli("doctor", ".").stdout)
+        # a damaged copy of the pack fails with a hint (exit 1)
+        broken = self.root / "pack-copy" / "security-audit"
+        shutil.copytree(HERE.parent, broken, ignore=shutil.ignore_patterns("__pycache__", "audit-test-*", "evals"))
+        (broken / "modules.json").write_text("{not json", encoding="utf-8")
+        (broken / "SKILL.md").unlink()
+        p = subprocess.run([sys.executable, "-I", str(broken / "tooling" / "audit.py"), "doctor", str(self.proj),
+                            "--json"], capture_output=True, text=True, encoding="utf-8", timeout=60)
+        self.assertEqual(p.returncode, 1, p.stderr)
+        pack = {c["id"]: c for c in json.loads(p.stdout)["checks"]}["pack"]
+        self.assertEqual(pack["status"], "fail")
+        self.assertIn("missing SKILL.md", pack["detail"])
+        self.assertIn("invalid JSON modules.json", pack["detail"])
+        self.assertEqual({c["id"]: c for c in json.loads(p.stdout)["checks"]}["mcp"]["status"], "info")
+
     def test_signal_hygiene_comment_sinks_zero_hotspots_and_patch_overlap(self):
         sys.path.insert(0, str(HERE))
         try:

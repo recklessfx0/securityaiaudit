@@ -148,8 +148,11 @@ TOOLS = {
     "finish": {
         "description": "Validate, extract learnings, render REPORT.md / findings/F-###.md / SARIF and save "
                        "summary.json. Never posts anything upstream.",
-        "schema": obj({"target": TARGET, "no_learn": {"type": "boolean"}}, ["target"]),
-        "argv": lambda a: ["finish", a["target"], "--json"] + (["--no-learn"] if a.get("no_learn") else []),
+        "schema": obj({"target": TARGET, "no_learn": {"type": "boolean"},
+                       "html": {"type": "boolean", "description": "also write the self-contained REPORT.html"}},
+                      ["target"]),
+        "argv": lambda a: ["finish", a["target"], "--json"] + (["--no-learn"] if a.get("no_learn") else [])
+        + (["--html"] if a.get("html") else []),
     },
     "status": {
         "description": "Progress, validation verdict, coverage and the next command (resume point).",
@@ -217,6 +220,14 @@ OPTIONAL_TOOLS = {
         "argv": lambda a: ["patch", a["target"]] + opt(a, "finding") + opt(a, "file")
         + ([] if a.get("finding") else ["--json"]),
         "path_args": ["file"],
+        "json_exit_ok": True,
+    }),
+    "doctor": ("doctor", {
+        "description": "Local health check: Python, git, pack integrity, installed optional scanners, MCP server. "
+                       "Read only, no network.",
+        "schema": obj({"target": TARGET}, ["target"]),
+        "argv": lambda a: ["doctor", a["target"], "--json"],
+        "read_only": True,
         "json_exit_ok": True,
     }),
     "diff": ("diff", {

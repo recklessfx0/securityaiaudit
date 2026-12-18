@@ -12,6 +12,7 @@ methodology.
 
 | Tool | audit.py | Notes |
 |---|---|---|
+| `doctor` | `doctor <t> --json` | read only: environment and pack health |
 | `detect` | `detect <t> --json` | read only: stack, entry points and ranked hotspots; writes nothing |
 | `modules` | `modules <t> --json` | read only |
 | `tools_catalog` | `tools --json [--installed]` | read only, nothing runs |
@@ -22,7 +23,7 @@ methodology.
 | `db` | `db <t> --json` | static database candidates |
 | `new_finding` | `new-finding <t> …` | evidence fields are required by the schema; optional `validation_plan`, `patch` |
 | `validate` | `validate <t> --json [--strict]` | evidence gate |
-| `finish` | `finish <t> --json` | never posts upstream |
+| `finish` | `finish <t> --json [--html]` | never posts upstream; `html: true` adds `REPORT.html` |
 | `status` | `status <t> --json` | resume point |
 | `scan_run` | `scan <t> --run --tools …` | **owner approval required** (see below) |
 | `deps_online` | `deps <t> --online` | **owner approval required**: sends package names+versions |

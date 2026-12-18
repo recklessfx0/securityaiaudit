@@ -5527,7 +5527,224 @@ def render_needs_validation_md(data: dict) -> str:
     return "\n".join(lines)
 
 
-def render_all(out: Path, data: dict, write_report: bool = True) -> None:
+# ---------------------------------------------------------------------------
+# REPORT.html: one self-contained file (no scripts, no external assets) for sharing
+# ---------------------------------------------------------------------------
+
+REPORT_HTML = "REPORT.html"
+HTML_CSP = ("default-src 'none'; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'; "
+            "frame-ancestors 'none'")
+HTML_CSS = """
+:root{--bg:#fbfbfa;--fg:#1d1f21;--muted:#5f6368;--card:#fff;--line:#e3e3df;--code:#f3f3f0;
+--p0:#b3261e;--p1:#d4570f;--p2:#a87900;--p3:#2f6db5;--info:#5f6368;--add:#e6f4ea;--del:#fce8e6;--hunk:#e8eaf6;
+--ok:#1e7e34;--warn:#a87900;--bad:#b3261e}
+@media (prefers-color-scheme:dark){:root{--bg:#121315;--fg:#e8e8e6;--muted:#a0a3a8;--card:#1b1c1f;--line:#2e3034;
+--code:#232428;--add:#16301f;--del:#3a1a19;--hunk:#22253a;--p3:#6ea3e6;--info:#a0a3a8;--ok:#5cc078;--warn:#e0b54a;
+--bad:#ef6f68}}
+#t-auto:checked~.theme label[for=t-auto],#t-light:checked~.theme label[for=t-light],
+#t-dark:checked~.theme label[for=t-dark]{background:#8884;font-weight:600}
+#t-light:checked~.page{--bg:#fbfbfa;--fg:#1d1f21;--muted:#5f6368;--card:#fff;--line:#e3e3df;--code:#f3f3f0;
+--add:#e6f4ea;--del:#fce8e6;--hunk:#e8eaf6;--p3:#2f6db5;--info:#5f6368;--ok:#1e7e34;--warn:#a87900;--bad:#b3261e}
+#t-dark:checked~.page{--bg:#121315;--fg:#e8e8e6;--muted:#a0a3a8;--card:#1b1c1f;--line:#2e3034;--code:#232428;
+--add:#16301f;--del:#3a1a19;--hunk:#22253a;--p3:#6ea3e6;--info:#a0a3a8;--ok:#5cc078;--warn:#e0b54a;--bad:#ef6f68}
+*{box-sizing:border-box}body{margin:0}
+input[name=theme]{position:fixed;top:0;right:0;opacity:0;pointer-events:none}
+.theme{position:fixed;top:.6rem;right:.8rem;font:12px system-ui,sans-serif;z-index:2}
+.theme label{cursor:pointer;padding:.2rem .5rem;border:1px solid #8884;
+border-radius:999px;margin-left:.2rem;background:#8881}
+.page{background:var(--bg);color:var(--fg);min-height:100vh;font:15px/1.55 system-ui,-apple-system,"Segoe UI",sans-serif;
+padding:2rem 1rem 4rem}
+main{max-width:980px;margin:0 auto}h1{font-size:1.7rem;margin:.2rem 0 1rem}h2{margin-top:2.2rem;
+border-bottom:1px solid var(--line);padding-bottom:.3rem}a{color:var(--p3)}
+code,pre{font:13px/1.45 ui-monospace,SFMono-Regular,Consolas,monospace}code{background:var(--code);padding:.05rem .3rem;
+border-radius:4px}pre{background:var(--code);padding:.7rem .9rem;border-radius:6px;overflow:auto;white-space:pre}
+table{border-collapse:collapse;width:100%;margin:.6rem 0}th,td{text-align:left;padding:.35rem .5rem;
+border-bottom:1px solid var(--line);vertical-align:top;overflow-wrap:anywhere}
+th{width:11rem}th{color:var(--muted);font-weight:600}
+.draft{border:1px solid var(--warn);color:var(--warn);padding:.5rem .8rem;border-radius:6px;margin-bottom:1rem}
+.badge{display:inline-block;min-width:2.6rem;text-align:center;padding:.05rem .45rem;border-radius:4px;color:#fff;
+font-weight:700;font-size:12px}.b-P0{background:var(--p0)}.b-P1{background:var(--p1)}.b-P2{background:var(--p2)}
+.b-P3{background:var(--p3)}.b-Info{background:var(--info)}
+.tiles{display:flex;gap:.6rem;flex-wrap:wrap;margin:1rem 0}.tile{background:var(--card);border:1px solid var(--line);
+border-radius:8px;padding:.6rem .9rem;min-width:7.5rem}.tile b{display:block;font-size:1.5rem}
+details.finding{background:var(--card);border:1px solid var(--line);border-radius:8px;margin:.7rem 0;padding:.2rem .9rem}
+details.finding>summary{cursor:pointer;padding:.5rem 0;font-weight:600;list-style-position:outside}
+.meta{color:var(--muted);font-weight:400;font-size:13px}
+ol.trace{list-style:none;padding:0;margin:.4rem 0}ol.trace li{position:relative;padding:.3rem .6rem .3rem 1.6rem;
+border-left:2px solid var(--line);margin-left:.5rem}ol.trace li:before{content:"→";position:absolute;left:.35rem;
+color:var(--muted)}ol.trace li:first-child:before{content:"●"}ol.trace li:last-child{border-left-color:var(--p0)}
+pre.diff span{display:block;min-width:100%;width:max-content}.d-add{background:var(--add)}.d-del{background:var(--del)}.d-hunk{background:var(--hunk);
+color:var(--muted)}.ok{color:var(--ok)}.warn{color:var(--warn)}.bad{color:var(--bad)}
+footer{margin-top:3rem;color:var(--muted);font-size:13px}
+@media print{.theme{display:none}details.finding{break-inside:avoid}details.finding:not([open])>*:not(summary){display:block}}
+"""
+
+
+def _h(value) -> str:
+    import html as _html
+    return _html.escape("" if value is None else str(value), quote=True)
+
+
+def _html_link(url) -> str:
+    u = str(url or "").strip()
+    if re.match(r"^https?://[^\s\"'<>]+$", u):
+        return '<a href="%s" rel="noopener noreferrer nofollow">%s</a>' % (_h(u), _h(u))
+    return _h(u)
+
+
+def _html_patch(out: Path, patch: dict) -> str:
+    if not patch:
+        return ""
+    parts = ["<h4>Patch</h4>"]
+    if patch.get("ok"):
+        parts.append('<p class="ok">✔ <code>%s</code> applies cleanly to the audited tree (%d hunk(s) in %s). '
+                     'Review before applying.</p>' % (_h(patch.get("path")), patch.get("hunks", 0),
+                                                      ", ".join("<code>%s</code>" % _h(x) for x in patch.get("files", []))))
+    else:
+        parts.append('<p class="bad">✘ <code>%s</code> does not apply: %s</p>' % (
+            _h(patch.get("path")), _h("; ".join(patch.get("errors") or ["unknown error"]))))
+    p = None
+    if patch.get("path"):
+        try:
+            out_root = out.resolve()
+            cand = (out_root / str(patch.get("path"))).resolve()
+            if out_root in cand.parents and cand.is_file():
+                p = cand
+        except (OSError, ValueError):
+            p = None
+    if p is not None:
+        body = read_text(p, limit=PATCH_MAX_BYTES).rstrip("\n").splitlines()
+        if len(body) > PATCH_INLINE_LINES:
+            parts.append("<p class=\"meta\">%d lines; see <code>%s</code>.</p>" % (len(body), _h(patch.get("path"))))
+        else:
+            rows = []
+            for ln in body:
+                cls = ("d-hunk" if ln.startswith("@@") else "d-add" if ln.startswith("+") and not ln.startswith("+++")
+                       else "d-del" if ln.startswith("-") and not ln.startswith("---") else "")
+                rows.append('<span class="%s">%s</span>' % (cls, _h(ln) or " ") if cls else "<span>%s</span>" % (
+                    _h(ln) or " "))
+            parts.append('<pre class="diff">%s</pre>' % "".join(rows))
+    return "\n".join(parts)
+
+
+def _html_finding(f: dict, out: Path, patch_target: Path) -> str:
+    fid, pr = str(f.get("id") or "F-???"), str(f.get("priority") or "?")
+    cvss = f.get("cvss4") if isinstance(f.get("cvss4"), dict) else {}
+    locs = [l for l in (f.get("locations") or []) if isinstance(l, dict)]
+    rows = [("Severity / priority", '<span class="badge b-%s">%s</span> %s' % (_h(pr), _h(pr), _h(PRIORITY_LABEL.get(pr, "?")))),
+            ("CVSS v4.0", ("<code>%s</code> → <b>%s</b>" % (_h(cvss.get("vector")), _h(cvss.get("score", "?"))))
+             if cvss.get("vector") else "not scored"),
+            ("Status / confidence", "%s / %s" % (_h(f.get("status", "?")), _h(f.get("confidence", "?")))),
+            ("CWE", _h(", ".join(f.get("cwe") or []) or "?")),
+            ("OWASP Top 10:2025", _h(", ".join(f.get("owasp_top10_2025") or []) or "-")),
+            ("ASVS 5.0", _h(", ".join(f.get("asvs") or []) or "-")),
+            ("Component / exposure", "%s / %s" % (_h(f.get("component") or "-"), _h(f.get("exposure") or "-")))]
+    parts = ['<details class="finding" id="%s"%s>' % (_h(fid), " open" if pr in ("P0", "P1") else ""),
+             '<summary><span class="badge b-%s">%s</span> %s — %s <span class="meta">%s · %s</span></summary>' % (
+                 _h(pr), _h(pr), _h(fid), _h(f.get("title")), _h(f.get("status", "?")), _h(f.get("confidence", "?"))),
+             "<table>" + "".join("<tr><th>%s</th><td>%s</td></tr>" % (k, v) for k, v in rows) + "</table>"]
+    if f.get("summary"):
+        parts.append("<p>%s</p>" % _h(f["summary"]))
+    parts.append("<h4>Evidence</h4>")
+    for l in locs:
+        parts.append("<p><code>%s:%s</code>%s</p>" % (_h(l.get("file", "?")), _h(l.get("line", "?")),
+                                                     (" <span class=\"meta\">%s</span>" % _h(l["symbol"])) if l.get("symbol") else ""))
+        if l.get("snippet"):
+            parts.append("<pre>%s</pre>" % _h(l["snippet"]))
+    trace = [t for t in (f.get("trace") or []) if str(t).strip()]
+    if trace:
+        parts.append('<p class="meta">Source → sink</p><ol class="trace">%s</ol>' % "".join(
+            "<li>%s</li>" % _h(t) for t in trace))
+    for label, key in (("Preconditions", "preconditions"), ("Tool evidence", "tool_evidence"),
+                       ("Refutation attempted (Pass B)", "refutation_attempted")):
+        if f.get(key):
+            parts.append("<p><b>%s:</b> %s</p>" % (label, _h(f[key])))
+    parts.append("<h4>Impact</h4><p>%s</p>" % _h(f.get("impact") or "TBD"))
+    parts.append("<h4>Proof of concept</h4><pre>%s</pre>" % _h(f.get("poc") or "Static analysis only, not executed."))
+    if f.get("status") != "Confirmed" or f.get("validation_plan"):
+        parts.append("<h4>Validation plan</h4><p>%s</p>" % _h(
+            f.get("validation_plan") or "TBD — the local or staging check that would confirm or disprove this."))
+    parts.append("<h4>Fix</h4><p>%s</p>" % _h(f.get("fix") or "TBD"))
+    if f.get("regression_test"):
+        parts.append("<p><b>Regression test:</b> %s</p>" % _h(f["regression_test"]))
+    parts.append(_html_patch(out, check_finding_patch(f, out, patch_target)))
+    refs = f.get("references") or []
+    if refs:
+        parts.append("<h4>References</h4><ul>%s</ul>" % "".join("<li>%s</li>" % _html_link(r) for r in refs))
+    parts.append("</details>")
+    return "\n".join(p for p in parts if p)
+
+
+def render_report_html(data: dict, out: Path) -> str:
+    """REPORT.html from findings.json + coverage.json. Every value is HTML-escaped (repo text is untrusted);
+    a CSP meta tag forbids scripts and remote loads, so the file is safe to open and to attach to a ticket."""
+    meta = data.get("meta") or {}
+    findings = [f for f in (data.get("findings") or []) if isinstance(f, dict)]
+    findings.sort(key=lambda f: (PRIORITIES.index(f.get("priority")) if f.get("priority") in PRIORITIES else 9,
+                                 str(f.get("id"))))
+    counts = {p: sum(1 for f in findings if f.get("priority") == p) for p in PRIORITIES}
+    project = meta.get("project") or Path(str(meta.get("target") or ".")).name
+    patch_target = comparison_target(data, out)
+    b = ['<!DOCTYPE html><html lang="en"><head><meta charset="utf-8">',
+         '<meta http-equiv="Content-Security-Policy" content="%s">' % HTML_CSP,
+         '<meta name="viewport" content="width=device-width, initial-scale=1">',
+         '<meta name="referrer" content="no-referrer">',
+         "<title>Security Audit Report — %s</title><style>%s</style></head><body>" % (_h(project), HTML_CSS),
+         '<input type="radio" name="theme" id="t-auto" checked><input type="radio" name="theme" id="t-light">'
+         '<input type="radio" name="theme" id="t-dark">'
+         '<div class="theme"><label for="t-auto">auto</label><label for="t-light">light</label>'
+         '<label for="t-dark">dark</label></div>',
+         '<div class="page"><main>',
+         "<h1>Security Audit Report — %s</h1>" % _h(project)]
+    if meta.get("status") != "final":
+        b.append('<div class="draft"><b>DRAFT</b> — audit in progress; generated from <code>findings.json</code>.</div>')
+    b.append("<table>" + "".join("<tr><th>%s</th><td>%s</td></tr>" % (k, v) for k, v in (
+        ("Date", _h(meta.get("date") or "?")), ("Mode", _h(meta.get("mode") or "?")),
+        ("Target", "<code>%s</code>" % _h(meta.get("target") or "?")),
+        ("Commit / version", "<code>%s</code>" % _h(meta.get("commit") or "?")),
+        ("Auditor", _h(meta.get("auditor") or "LLM-assisted — human review recommended before acting on P0/P1")),
+        ("Dynamic testing", _h(meta.get("dynamic") or "no")))) + "</table>")
+    b.append("<h2>Summary</h2>")
+    b.append('<div class="tiles">' + "".join(
+        '<div class="tile"><span class="badge b-%s">%s</span><b>%d</b>%s</div>' % (
+            p, p, counts[p], _h(PRIORITY_LABEL[p])) for p in PRIORITIES) + "</div>")
+    summary = (meta.get("executive_summary") or "").strip()
+    if summary:
+        b.append("<p>%s</p>" % _h(summary))
+    top = [f for f in findings if f.get("priority") in ("P0", "P1")]
+    b.append("<h2>Top risks</h2>")
+    if top:
+        b.append("<ol>" + "".join('<li><a href="#%s">%s</a> — %s</li>' % (
+            _h(f.get("id")), _h(f.get("id")), _h(f.get("title"))) for f in top) + "</ol>")
+    else:
+        b.append("<p>No P0/P1 findings recorded. Confirm this is not an artefact of missing coverage.</p>")
+    b.append("<h2>Findings (%d)</h2>" % len(findings))
+    b += [_html_finding(f, out, patch_target) for f in findings] or ["<p>No findings recorded.</p>"]
+    cov = load_coverage(out) or {}
+    comps = [c for c in cov.get("components") or [] if isinstance(c, dict)]
+    b.append("<h2>Coverage ledger</h2>")
+    if comps:
+        cc = coverage_counts(out)
+        b.append('<p>%d component(s): <span class="ok">%d full</span>, %d skimmed, '
+                 '<span class="warn">%d not reviewed</span>, %d out of scope.</p>' % (
+                     len(comps), cc.get("full", 0), cc.get("skimmed", 0), cc.get("not_reviewed", 0),
+                     cc.get("out_of_scope", 0)))
+        b.append("<table><tr><th>Component</th><th>Kind</th><th>Status</th><th>Reason / notes</th></tr>" + "".join(
+            "<tr><td><code>%s</code></td><td>%s</td><td class=\"%s\">%s</td><td>%s</td></tr>" % (
+                _h(c.get("path")), _h(c.get("kind") or "-"),
+                {"full": "ok", "not-reviewed": "warn"}.get(normalize_coverage_status(c.get("status")), ""),
+                _h(c.get("status") or "?"), _h(c.get("reason") or c.get("notes") or ""))
+            for c in comps) + "</table>")
+    else:
+        b.append("<p>No <code>coverage.json</code> yet; run <code>audit.py init</code>.</p>")
+    b.append('<footer>Generated %s by securityaiaudit <code>audit.py %s</code> from <code>findings.json</code>. '
+             "Static report: no scripts, no external assets. Findings are evidence-gated by "
+             "<code>audit.py validate</code>; review before acting.</footer>" % (_h(iso_now()), _h(VERSION)))
+    b.append("</main></div></body></html>")
+    return "\n".join(b) + "\n"
+
+
+def render_all(out: Path, data: dict, write_report: bool = True, html: bool = False) -> None:
     meta = data.get("meta") or {}
     findings = [f for f in (data.get("findings") or []) if isinstance(f, dict)]
     (out / "findings").mkdir(parents=True, exist_ok=True)
@@ -5542,6 +5759,8 @@ def render_all(out: Path, data: dict, write_report: bool = True) -> None:
     write_text(out / NEEDS_VALIDATION_MD, render_needs_validation_md(data))
     if write_report:
         write_text(out / "REPORT.md", render_report_md(data, out))
+    if html:
+        write_text(out / REPORT_HTML, render_report_html(data, out))
 
 
 def cmd_render(args) -> int:
@@ -5555,7 +5774,7 @@ def cmd_render(args) -> int:
         print("error: %s/findings.json must contain a JSON object" % out, file=sys.stderr)
         return 2
     sync_coverage_md(out)
-    render_all(out, data, write_report=not args.no_report)
+    render_all(out, data, write_report=not args.no_report, html=args.html)
     if (out / "coverage.md").is_file():
         render_coverage_from_scan(out)
     target = resolve_report_target(out, data, target)
@@ -5563,7 +5782,8 @@ def cmd_render(args) -> int:
     save_json(out / "summary.json", build_summary(out, target, data, val))
     state = load_state(out)
     save_state(out, target, state.get("mode", "standard"), {"phase": "rendered"})
-    print("Rendered %d finding file(s) and REPORT.md in %s" % (len(data.get("findings") or []), out))
+    print("Rendered %d finding file(s) and REPORT.md%s in %s" % (
+        len(data.get("findings") or []), (" + " + REPORT_HTML) if args.html else "", out))
     return 0
 
 
@@ -5989,7 +6209,7 @@ def cmd_finish(args) -> int:
         db_report = db_scan(target)
         save_json(out / "db-audit.json", db_report)
         write_text(out / "db-audit.md", render_db_audit_md(db_report))
-    render_all(out, data, write_report=True)
+    render_all(out, data, write_report=True, html=args.html)
     render_coverage_from_scan(out)
     summary = build_summary(out, target, data, val)
     save_json(out / "summary.json", summary)
@@ -5997,7 +6217,7 @@ def cmd_finish(args) -> int:
         print(json.dumps(summary, indent=2, ensure_ascii=False))
         return 0
     print("Audit package finished: %s" % out)
-    print("Report:    %s" % (out / "REPORT.md"))
+    print("Report:    %s%s" % (out / "REPORT.md", ("  +  " + str(out / REPORT_HTML)) if args.html else ""))
     print("Summary:   %s" % (out / "summary.json"))
     print("Findings:  %s" % "  ".join("%s:%d" % (p, summary["findings"][p]) for p in PRIORITIES))
     print("Coverage:  %d reviewed, %d not reviewed" % (summary["coverage"]["reviewed"], summary["coverage"]["not_reviewed"]))
@@ -7632,6 +7852,128 @@ def cmd_status(args) -> int:
     return 0
 
 
+DOCTOR_PACK_FILES = ["00-methodology.md", "SKILL.md", "modules.json", "playbook.json", "tooling/tools.json",
+                     "templates/findings.schema.json", "templates/coverage.schema.json", "templates/report.md",
+                     "templates/finding.md"]
+
+
+def doctor_checks(target: Path) -> list:
+    """Fast local health check: no network, no writes, no external scanner is run (only looked up on PATH)."""
+    checks = []
+
+    def add(cid, status, detail, hint=""):
+        checks.append({"id": cid, "status": status, "detail": detail, "hint": hint})
+
+    v = sys.version_info
+    add("python", "ok" if v >= (3, 8) else "fail", "Python %d.%d.%d (%s) on %s" % (
+        v[0], v[1], v[2], sys.executable, current_platform()),
+        "" if v >= (3, 8) else "install Python 3.8 or newer")
+    enc = (getattr(sys.stdout, "encoding", "") or "").lower()
+    add("encoding", "ok" if "utf" in enc else "warn", "stdout encoding %s" % (enc or "unknown"),
+        "" if "utf" in enc else "set PYTHONIOENCODING=utf-8 so reports with non-ASCII text print cleanly")
+    git = which("git")
+    if git:
+        try:
+            gv = subprocess.run(["git", "--version"], capture_output=True, text=True, timeout=10).stdout.strip()
+        except (OSError, subprocess.SubprocessError):
+            gv = ""
+        add("git", "ok" if gv else "warn", gv or "git found at %s but did not run" % git)
+    else:
+        add("git", "warn", "git not found", "needed only for `diff`, `compare` provenance and `learn --report`")
+
+    # pack integrity
+    missing = [f for f in DOCTOR_PACK_FILES if not (PACK_DIR / f).is_file()]
+    broken = []
+    for f in DOCTOR_PACK_FILES:
+        if f.endswith(".json") and f not in missing and load_json(PACK_DIR / f, None) is None:
+            broken.append(f)
+    modules = load_json(PACK_DIR / "modules.json", {}) or {}
+    refs = set()
+
+    def collect(node):
+        if isinstance(node, dict):
+            for k, val in node.items():
+                if k == "description":
+                    continue
+                collect(val)
+        elif isinstance(node, list):
+            for val in node:
+                collect(val)
+        elif isinstance(node, str) and node.endswith(".md") and "/" in node or (
+                isinstance(node, str) and re.fullmatch(r"\d\d-[\w-]+\.md", node)):
+            refs.add(node)
+    collect(modules)
+    dangling = sorted(r for r in refs if not (PACK_DIR / r).is_file())
+    problems = ["missing " + f for f in missing] + ["invalid JSON " + f for f in broken] + \
+        ["modules.json points at missing " + r for r in dangling[:5]]
+    add("pack", "fail" if problems else "ok",
+        ("; ".join(problems) if problems else "%s (audit.py %s, %d modules referenced)" % (PACK_DIR, VERSION, len(refs))),
+        "reinstall the pack (INSTALL.sh / INSTALL.ps1) or run tooling/check-pack.py in a clone" if problems else "")
+
+    # optional scanners: looked up on PATH only
+    try:
+        tools = [t for t in load_json(PACK_DIR / TOOLS_INDEX, {}).get("tools", []) if isinstance(t, dict)]
+    except AttributeError:
+        tools = []
+    plat = current_platform()
+    usable = [t for t in tools if tool_supports_platform(t, plat)]
+    installed = sorted(t["id"] for t in usable if tool_installed(t))
+    add("scanners", "info", "%d of %d optional scanners for %s on PATH%s" % (
+        len(installed), len(usable), plat, (": " + ", ".join(installed[:12]) + (" ..." if len(installed) > 12 else ""))
+        if installed else ""), "none are required: `scan --native-only` works without any" if not installed else "")
+
+    # MCP server (shipped in a clone / global install, not in per-project installs)
+    mcp = PACK_ROOT / "integrations" / "mcp" / "audit_mcp.py"
+    if not mcp.is_file():
+        add("mcp", "info", "integrations/mcp/audit_mcp.py not installed next to the pack",
+            "optional: only needed to expose audit.py as MCP tools")
+    else:
+        try:
+            src = mcp.read_text(encoding="utf-8")
+            compile(src, str(mcp), "exec")
+            m = re.search(r'^SERVER_VERSION = "([^"]+)"', src, re.M)
+            sv = m.group(1) if m else "?"
+            if sv == VERSION:
+                add("mcp", "ok", "%s compiles (server %s)" % (mcp, sv))
+            else:
+                add("mcp", "warn", "%s compiles, but SERVER_VERSION %s != audit.py %s" % (mcp, sv, VERSION),
+                    "update both from the same pack release")
+        except (OSError, SyntaxError, UnicodeDecodeError) as e:
+            add("mcp", "fail", "%s does not load: %s" % (mcp, str(e)[:120]), "reinstall integrations/mcp")
+
+    # target
+    if not target.is_dir():
+        add("target", "fail", "%s is not a directory" % target)
+    else:
+        out = target / DEFAULT_OUT
+        if (out / "findings.json").is_file():
+            add("target", "ok", "%s: audit in progress (%s)" % (target, DEFAULT_OUT), "resume with `audit.py status`")
+        elif os.access(str(target), os.W_OK):
+            add("target", "ok", "%s: writable, no audit yet" % target, "start with `audit.py modules` then `init`")
+        else:
+            add("target", "warn", "%s is not writable" % target, "pass --out to write the report elsewhere")
+    return checks
+
+
+def cmd_doctor(args) -> int:
+    target = Path(args.target).expanduser().resolve()
+    started = time.time()
+    checks = doctor_checks(target)
+    elapsed = round(time.time() - started, 2)
+    failed = [c for c in checks if c["status"] == "fail"]
+    if args.json:
+        print(json.dumps({"version": VERSION, "ok": not failed, "seconds": elapsed, "checks": checks},
+                         indent=2, ensure_ascii=False))
+    else:
+        for c in checks:
+            print("  %-5s %-9s %s" % (c["status"].upper(), c["id"], c["detail"]))
+            if c["hint"] and c["status"] != "ok":
+                print("  %-5s %-9s -> %s" % ("", "", c["hint"]))
+        print("")
+        print("%s (%.2fs)" % ("Ready" if not failed else "%d problem(s) need fixing" % len(failed), elapsed))
+    return 1 if failed else 0
+
+
 def cmd_selftest(args) -> int:
     tests = PACK_DIR / "tooling" / "test_audit.py"
     if not tests.is_file():
@@ -7657,6 +7999,11 @@ def build_parser():
         epilog="Start with `modules` and `tools`, then `init`, `scan --plan`, `new-finding`, `validate`, `finish`, `learn`.")
     parser.add_argument("--version", action="version", version="audit.py " + VERSION)
     sub = parser.add_subparsers(dest="command", required=True)
+
+    p = sub.add_parser("doctor", help="1-second local health check: Python, git, pack integrity, scanners, MCP")
+    p.add_argument("target", nargs="?", default=".", help="project directory (default: .)")
+    p.add_argument("--json", action="store_true", help="machine-readable output")
+    p.set_defaults(func=cmd_doctor)
 
     p = sub.add_parser("detect", help="detect stack, entry points and modules to load")
     add_common(p)
@@ -7813,6 +8160,7 @@ def build_parser():
     p = sub.add_parser("render", help="generate REPORT.md and findings/F-###.md")
     add_common(p)
     p.add_argument("--no-report", action="store_true", help="only render finding Markdown")
+    p.add_argument("--html", action="store_true", help="also write REPORT.html (single self-contained file)")
     p.set_defaults(func=cmd_render)
 
     p = sub.add_parser("diff", help="scope to a PR/commit and list likely callers")
@@ -7839,6 +8187,7 @@ def build_parser():
     add_common(p)
     p.add_argument("--no-learn", action="store_true", help="do not extract learning proposals")
     p.add_argument("--force", action="store_true", help="render even if validation has errors")
+    p.add_argument("--html", action="store_true", help="also write REPORT.html (single self-contained file)")
     p.set_defaults(func=cmd_finish)
 
     p = sub.add_parser("coverage", help="show or update the coverage ledger (coverage.json -> coverage.md)")

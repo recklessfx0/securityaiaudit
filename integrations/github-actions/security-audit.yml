@@ -1,0 +1,59 @@
+# Copy to .github/workflows/security-audit.yml in your project.
+#
+# What it does: runs the securityaiaudit pack locally on the runner (stdlib Python only, no network, no external
+# scanners), checks committed findings with the evidence gate, uploads findings.sarif to GitHub Code Scanning
+# and keeps the whole report as a build artifact.
+#
+# What it uploads as alerts: only the evidence-gated findings in security-audit-report/findings.json (written by
+# an auditor or agent and committed). Native sweep hits are hypotheses: they stay in the artifact (raw/), so
+# Code Scanning is not flooded with unverified alerts.
+#
+# Pin the action to a full commit SHA (recommended) or a release tag instead of @main.
+name: security-audit
+
+on:
+  pull_request:          # never pull_request_target: this job must not see secrets for fork PRs
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      security-events: write   # upload-sarif only
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - id: audit
+        uses: recklessfx0/securityaiaudit@main   # pin: recklessfx0/securityaiaudit@<full commit sha>
+        with:
+          path: .
+          mode: triage
+          strict: "false"
+
+      - name: Upload SARIF to Code Scanning
+        if: always() && steps.audit.outputs.sarif != ''
+        uses: github/codeql-action/upload-sarif@v3
+        with:
+          sarif_file: ${{ steps.audit.outputs.sarif }}
+          category: securityaiaudit
+
+      - name: Keep the report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: security-audit-report
+          path: ${{ steps.audit.outputs.report-dir }}
+          retention-days: 14

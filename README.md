@@ -300,6 +300,7 @@ Open `security-audit-report/REPORT.md` when it finishes. Prefer to drive it your
 ```bash
 AUDIT="python3 security-audit/tooling/audit.py"      # Windows: security-audit\tooling\audit.cmd
 
+$AUDIT doctor .                      # 1-second health check: Python, git, pack, scanners, MCP
 $AUDIT modules .                     # which checklists apply, and why
 $AUDIT init . --mode standard        # findings.json, inventory, coverage, threat model, raw/
 $AUDIT scan . --native-only          # built-in sweeps, no external tools
@@ -383,6 +384,14 @@ gzip -c security-audit-report/findings.sarif | base64 | tr -d '\n' > sarif.b64
 gh api repos/OWNER/REPO/code-scanning/sarifs \
   -f commit_sha="$(git rev-parse HEAD)" -f ref="$(git symbolic-ref HEAD)" -F sarif=@sarif.b64
 ```
+
+Or let CI do it: copy [`integrations/github-actions/security-audit.yml`](integrations/github-actions/security-audit.yml)
+to `.github/workflows/`. It runs the composite action (`uses: recklessfx0/securityaiaudit@<sha>`): `init` if
+needed, `scan --native-only`, offline `deps`, `validate` and `render`, then uploads `findings.sarif` with
+`github/codeql-action/upload-sarif` and keeps the report as an artifact. No network, no external scanners, no
+secrets. Only the evidence-gated findings in a committed `findings.json` become alerts; native sweep hits stay
+hypotheses in the artifact. Inputs: `path`, `mode`, `deps`, `strict`, `html`; outputs: `sarif`, `report-dir`,
+`findings`.
 
 Code scanning is available on public repositories and on private repositories with GitHub Code Security.
 Before uploading, check who can see alerts in your repository. You can also open the file in any SARIF
@@ -491,6 +500,7 @@ This helps catch "rules file backdoor" attacks before they reach your agents.
 
 | Command | What it does |
 |---|---|
+| `audit.py doctor [target]` | Local health check in about a second: Python version, git, pack integrity, optional scanners on PATH, MCP server, target state (`--json`; exit 1 on a problem). |
 | `audit.py modules <target>` | Detect stack and features; print the exact modules to load, with reasons (`--json`). |
 | `audit.py init <target> --mode <mode>` | Create the report skeleton; keeps existing findings unless `--force`. |
 | `audit.py detect <target> --write` | Write `inventory.json` / `.md`: routes, entry points, risky files, trust boundaries, unknown stacks. |
@@ -508,8 +518,8 @@ This helps catch "rules file backdoor" attacks before they reach your agents.
 | `audit.py compare <target> --baseline <prev report> [--carry-over]` | Follow-up audits: classify findings as NEW / PERSISTENT / REGRESSED / FIXED / MISSING / REFUTED against a previous report, and carry over refutations whose code is unchanged. Rendered into `REPORT.md` and `summary.json`. |
 | `audit.py spotcheck <target> [--record F-### --result …]` | Pre-final semantic spot-check sampling P0/P1 + next findings (`SPOT-CHECK.md`). |
 | `audit.py validate <target> [--strict]` | Evidence gate: schema, file/line, snippet anchor, trace refs, CWE/OWASP/CVSS, coverage, spot-check, secrets. |
-| `audit.py render <target>` | Generate `REPORT.md`, `findings/F-###.md`, `NEEDS-VALIDATION.md`, `coverage.md` and `findings.sarif`. |
-| `audit.py finish <target>` | Validate + learn + render + `summary.json`: the final report package. |
+| `audit.py render <target> [--html]` | Generate `REPORT.md`, `findings/F-###.md`, `NEEDS-VALIDATION.md`, `coverage.md` and `findings.sarif`; `--html` adds a self-contained `REPORT.html`. |
+| `audit.py finish <target> [--html]` | Validate + learn + render + `summary.json`: the final report package (`--html` adds `REPORT.html`). |
 | `audit.py diff <target> --base <ref>` | Scope to a PR or commit range and list likely callers. |
 | `audit.py status <target> [--json]` | Progress and the exact next command (for resuming). |
 | `audit.py learn <target> --from-report` | Turn unknown stacks and reviewer feedback into proposals and draft modules. |
@@ -537,6 +547,7 @@ and never installs software.
 ```text
 security-audit-report/            # git-ignored by the installer; may contain sensitive details
 ├── REPORT.md                     # human report: scope, consent, findings, coverage, standards
+├── REPORT.html                   # optional (--html): one self-contained file to share; no scripts or external assets
 ├── findings.json                 # source of truth (schema: templates/findings.schema.json)
 ├── findings/F-001.md             # per-finding evidence, trace, refutation, CVSS v4, fix
 ├── patches/F-001.patch           # optional verified fix diff (checked to apply cleanly by validate)
@@ -617,7 +628,7 @@ Accuracy is measured, not claimed:
   measures recall, trap false positives, canary handling and invented locations. On this benchmark the
   built-in sweep alone points at 25 of 30 must-find issues plus the canary (the `db` lane adds the
   `GRANT ... TO PUBLIC`), with zero hits on trap files. The agent's reasoning covers the rest.
-- **Toolkit tests:** `test_audit.py` (60 tests: parsers, consent, evidence gate, `coverage.json`, `reject`, `compare`, `patch`, hotspots, intake,
+- **Toolkit tests:** `test_audit.py` (64 tests: parsers, consent, evidence gate, `coverage.json`, `reject`, `compare`, `patch`, hotspots, intake,
   `spotcheck`, MCP server framing & elicitation, scanner timeouts/cache, playbook hints, TLS/HTTP probe,
   SARIF, and CVE lookup with mocked network) and `check-pack.py` (structure, references, schema).
 - **CI:** Linux and Windows on Python 3.9, 3.10 and 3.13.
@@ -702,8 +713,9 @@ Python. Bash is not required. CI runs on Windows.
 <summary><b>Can I run it in CI?</b></summary>
 
 The deterministic parts can run in CI: `scan --native-only`, `deps`, `validate` and the benchmark. The full
-audit needs an AI agent, so it runs wherever your agent runs. Upload `findings.sarif` to GitHub code
-scanning to track results.
+audit needs an AI agent, so it runs wherever your agent runs. On GitHub, the composite action in `action.yml`
+and the copy-paste workflow `integrations/github-actions/security-audit.yml` do the CI part and upload
+`findings.sarif` to code scanning.
 </details>
 
 ## Repository layout

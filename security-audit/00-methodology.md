@@ -22,6 +22,7 @@ The pack is Markdown; `tooling/audit.py` is its executable spine. Use it so scop
 format are not improvised:
 ```bash
 AUDIT="python3 security-audit/tooling/audit.py"
+$AUDIT doctor <target>                  # environment health check (exit 1 = fix the setup first)
 $AUDIT modules <target>                 # exact modules to load (reads modules.json)
 $AUDIT tools --installed                # optional cross-platform tools; nothing is run
 $AUDIT init <target> --mode standard    # report skeleton: findings.json, coverage.md, inventory.md, raw/,
@@ -38,7 +39,7 @@ $AUDIT compare <target> --baseline <prev report> --carry-over   # follow-up audi
 $AUDIT patch <target> --finding F-### --file fix.diff           # attach a fix diff (must apply cleanly); no args = recheck all
 $AUDIT spotcheck <target> [--record F-### --result pass|fail]   # pre-final semantic spot-check
 $AUDIT validate <target>                # schema + file:line evidence + secret redaction + consistency
-$AUDIT finish <target>                  # validate + learn + render + summary.json
+$AUDIT finish <target> [--html]         # validate + learn + render + summary.json (+ self-contained REPORT.html)
 $AUDIT learn <target> --from-report     # improvement proposals; ask before reporting upstream
 ```
 `findings.json` is the source of truth (schema: `templates/findings.schema.json`); the Markdown report is

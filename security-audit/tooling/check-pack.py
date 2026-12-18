@@ -197,6 +197,24 @@ def main(argv):
     elif v_cli.group(1) != v_mcp.group(1):
         errors.append(f"version mismatch: audit.py VERSION {v_cli.group(1)} != audit_mcp.py SERVER_VERSION {v_mcp.group(1)}")
 
+    # 4c-quater. GitHub Action: inputs reach `run:` only through env (no ${{ }} script injection), every
+    # audit.py subcommand it calls exists, and the example workflow never uses pull_request_target.
+    if exists("action.yml"):
+        action = read("action.yml")
+        run_blocks = re.findall(r"^(\s*)run: \|\n((?:\1  .*\n|\s*\n)+)", action, re.M)
+        for _indent, block in run_blocks:
+            if "${{" in block:
+                errors.append("action.yml: a run: block interpolates ${{ ... }}; pass values through env instead")
+        subcommands = set(re.findall(r'add_parser\("([a-z-]+)"', read("security-audit/tooling/audit.py")))
+        for cmd in sorted(set(re.findall(r'"\$AUDIT_PY" ([a-z-]+)', action))):
+            if cmd not in subcommands:
+                errors.append(f"action.yml calls unknown audit.py subcommand {cmd!r}")
+        if not run_blocks:
+            errors.append("action.yml: no run: | block found (composite step missing?)")
+    example = "integrations/github-actions/security-audit.yml"
+    if exists(example) and re.search(r"^\s*pull_request_target\s*:", read(example), re.M):
+        errors.append(f"{example} must not trigger on pull_request_target")
+
     # 4d. playbook.json: modules exist, tools are in the catalog, ids unique, commands consent-marked
     try:
         playbook = json.loads(read("security-audit/playbook.json"))
