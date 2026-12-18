@@ -47,3 +47,35 @@ jobs:
 
       - name: CLI smoke test
         run: python security-audit/tooling/audit.py --version
+
+  action:
+    name: composite action smoke test
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Copy a seeded fixture as the audit target
+        run: cp -r security-audit/evals/seeded/php action-target
+
+      - id: audit
+        uses: ./
+        with:
+          path: action-target
+
+      - name: Check outputs
+        env:
+          SARIF: ${{ steps.audit.outputs.sarif }}
+          REPORT: ${{ steps.audit.outputs.report-dir }}
+          FINDINGS: ${{ steps.audit.outputs.findings }}
+        run: |
+          test -f "$SARIF" && test -f "$REPORT/REPORT.md" && test "$FINDINGS" = "0"
+          python -c 'import json,sys; d=json.load(open(sys.argv[1])); assert d["version"]=="2.1.0", d' "$SARIF"
