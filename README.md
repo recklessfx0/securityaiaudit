@@ -13,7 +13,6 @@ and no code upload.
 [![OWASP ASVS 5.0](https://img.shields.io/badge/OWASP-ASVS%205.0-black.svg)](https://owasp.org/www-project-application-security-verification-standard/)
 [![SARIF 2.1.0](https://img.shields.io/badge/output-SARIF%202.1.0-informational.svg)](https://docs.oasis-open.org/sarif/sarif/v2.1.0/sarif-v2.1.0.html)
 [![PRs welcome](https://img.shields.io/badge/PRs-welcome-brightgreen.svg)](CONTRIBUTING.md)
-[![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/recklessfx0/securityaiaudit/blob/main/docs/security_ai_audit_seo_guide.ipynb)
 
 ```text
 You:    /security-audit standard
