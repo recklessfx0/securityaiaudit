@@ -21,8 +21,8 @@ inputs:
     description: Run validate --strict (warnings fail the step too).
     default: "false"
   html:
-    description: Also write the self-contained REPORT.html (needs a pack with `render --html`).
-    default: "false"
+    description: Also write the self-contained REPORT.html (no JavaScript, strict CSP; good as a workflow artifact).
+    default: "true"
 
 outputs:
   report-dir:
@@ -58,6 +58,8 @@ runs:
         TARGET="$IN_PATH"
         [ -d "$TARGET" ] || { echo "::error::path is not a directory" >&2; exit 2; }
         REPORT="$TARGET/security-audit-report"
+        # Pre-flight: Python, pack files and target; fails fast on a broken checkout instead of mid-audit.
+        "$PY" -I "$AUDIT_PY" doctor "$TARGET"
         if [ ! -f "$REPORT/findings.json" ]; then
           "$PY" -I "$AUDIT_PY" init "$TARGET" --mode "$IN_MODE"
         fi
@@ -99,4 +101,5 @@ runs:
           echo "- Findings (evidence-gated): $COUNT"
           echo "- Native sweep hypotheses: \`$REPORT/raw/\` (not uploaded as alerts; an auditor must refute or confirm them)"
           echo "- Report: \`$REPORT/REPORT.md\`"
+          if [ -f "$REPORT/REPORT.html" ]; then echo "- HTML report: \`$REPORT/REPORT.html\` (open it from the uploaded artifact)"; fi
         } >> "$GITHUB_STEP_SUMMARY"
