@@ -384,6 +384,14 @@ gh api repos/OWNER/REPO/code-scanning/sarifs \
   -f commit_sha="$(git rev-parse HEAD)" -f ref="$(git symbolic-ref HEAD)" -F sarif=@sarif.b64
 ```
 
+Or let CI do it: copy [`integrations/github-actions/security-audit.yml`](integrations/github-actions/security-audit.yml)
+to `.github/workflows/`. It runs the composite action (`uses: recklessfx0/securityaiaudit@<sha>`): `init` if
+needed, `scan --native-only`, offline `deps`, `validate` and `render`, then uploads `findings.sarif` with
+`github/codeql-action/upload-sarif` and keeps the report as an artifact. No network, no external scanners, no
+secrets. Only the evidence-gated findings in a committed `findings.json` become alerts; native sweep hits stay
+hypotheses in the artifact. Inputs: `path`, `mode`, `deps`, `strict`, `html`; outputs: `sarif`, `report-dir`,
+`findings`.
+
 Code scanning is available on public repositories and on private repositories with GitHub Code Security.
 Before uploading, check who can see alerts in your repository. You can also open the file in any SARIF
 viewer, such as the VS Code *SARIF Viewer* extension.
@@ -701,8 +709,9 @@ Python. Bash is not required. CI runs on Windows.
 <summary><b>Can I run it in CI?</b></summary>
 
 The deterministic parts can run in CI: `scan --native-only`, `deps`, `validate` and the benchmark. The full
-audit needs an AI agent, so it runs wherever your agent runs. Upload `findings.sarif` to GitHub code
-scanning to track results.
+audit needs an AI agent, so it runs wherever your agent runs. On GitHub, the composite action in `action.yml`
+and the copy-paste workflow `integrations/github-actions/security-audit.yml` do the CI part and upload
+`findings.sarif` to code scanning.
 </details>
 
 ## Repository layout

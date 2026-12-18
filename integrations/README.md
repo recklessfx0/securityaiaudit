@@ -12,6 +12,7 @@ different coding agents without duplicating (and drifting) the audit logic.
 | **Gemini CLI** | Copy `integrations/gemini/GEMINI.md` to `<project>/GEMINI.md` (or append) | Gemini CLI reads project context from `GEMINI.md`. |
 | **GitHub Copilot** | Copy `integrations/copilot/copilot-instructions.md` to `<project>/.github/copilot-instructions.md` | Repository custom instructions; supports `.vscode/mcp.json`. |
 | **Any MCP client** | `integrations/mcp/audit_mcp.py` (stdlib-only MCP server) | Typed tools for `audit.py`; consent for `scan_run`/`deps_online` is asked of the human via MCP elicitation. Config snippets in `integrations/mcp/README.md`. |
+| **GitHub Actions (CI)** | Copy `integrations/github-actions/security-audit.yml` to `.github/workflows/` | Composite action (`action.yml`): native sweeps, offline deps, `validate`, `render`, SARIF upload. Deterministic part only; no agent, network or external scanners. |
 | **OpenCode / Kilo / generic** | Use root `AGENTS.md` or `integrations/generic/README.md` | Any agent that can read `AGENTS.md` and `security-audit/SKILL.md` can use the pack. |
 
 ## Common rules for every adapter

@@ -1,0 +1,102 @@
+name: securityaiaudit
+description: >-
+  Local, stdlib-only security-audit pass: native sweeps, offline dependency inventory, the evidence gate
+  (validate) and SARIF for the evidence-gated findings in findings.json. No network, no external scanners.
+author: recklessfx0
+branding:
+  icon: shield
+  color: gray-dark
+
+inputs:
+  path:
+    description: Project directory to audit, relative to the workspace.
+    default: "."
+  mode:
+    description: Audit mode for init (triage, standard, deep, diff, llm, config).
+    default: triage
+  deps:
+    description: Parse lockfiles into deps-inventory.json (offline; nothing is sent anywhere).
+    default: "true"
+  strict:
+    description: Run validate --strict (warnings fail the step too).
+    default: "false"
+  html:
+    description: Also write the self-contained REPORT.html (needs a pack with `render --html`).
+    default: "false"
+
+outputs:
+  report-dir:
+    description: The report directory (security-audit-report/ inside path).
+    value: ${{ steps.audit.outputs.report-dir }}
+  sarif:
+    description: SARIF 2.1.0 file with the evidence-gated findings (empty run when there are none).
+    value: ${{ steps.audit.outputs.sarif }}
+  findings:
+    description: Number of findings in findings.json.
+    value: ${{ steps.audit.outputs.findings }}
+
+runs:
+  using: composite
+  steps:
+    - id: audit
+      shell: bash
+      # Inputs reach the script only through env, never through ${{ }} inside run: (no script injection).
+      env:
+        AUDIT_PY: ${{ github.action_path }}/security-audit/tooling/audit.py
+        IN_PATH: ${{ inputs.path }}
+        IN_MODE: ${{ inputs.mode }}
+        IN_DEPS: ${{ inputs.deps }}
+        IN_STRICT: ${{ inputs.strict }}
+        IN_HTML: ${{ inputs.html }}
+        PYTHONIOENCODING: utf-8
+        PYTHONDONTWRITEBYTECODE: "1"
+      run: |
+        set -euo pipefail
+        PY="$(command -v python3 || command -v python)"
+        "$PY" -c 'import sys; sys.exit(0 if sys.version_info >= (3, 8) else "securityaiaudit needs Python 3.8+")'
+        case "$IN_MODE" in triage|standard|deep|diff|llm|config) ;; *) echo "::error::unknown mode" >&2; exit 2;; esac
+        TARGET="$IN_PATH"
+        [ -d "$TARGET" ] || { echo "::error::path is not a directory" >&2; exit 2; }
+        REPORT="$TARGET/security-audit-report"
+        if [ ! -f "$REPORT/findings.json" ]; then
+          "$PY" -I "$AUDIT_PY" init "$TARGET" --mode "$IN_MODE"
+        fi
+        "$PY" -I "$AUDIT_PY" scan "$TARGET" --native-only
+        if [ "$IN_DEPS" = "true" ]; then "$PY" -I "$AUDIT_PY" deps "$TARGET"; fi
+        VALIDATE_FLAGS=""
+        if [ "$IN_STRICT" = "true" ]; then VALIDATE_FLAGS="--strict"; fi
+        "$PY" -I "$AUDIT_PY" validate "$TARGET" $VALIDATE_FLAGS
+        RENDER_FLAGS=""
+        if [ "$IN_HTML" = "true" ]; then RENDER_FLAGS="--html"; fi
+        "$PY" -I "$AUDIT_PY" render "$TARGET" $RENDER_FLAGS
+        COUNT="$("$PY" -I -c 'import json,sys; print(len(json.load(open(sys.argv[1], encoding="utf-8")).get("findings") or []))' "$REPORT/findings.json")"
+        # Code Scanning resolves SARIF paths from the repository root; findings.json paths are relative to $TARGET.
+        SARIF="$REPORT/findings.sarif"
+        PREFIX="$("$PY" -I -c 'import os,sys; p=os.path.relpath(sys.argv[1]).replace(os.sep,"/"); print("" if p=="." else p.rstrip("/")+"/")' "$TARGET")"
+        if [ -n "$PREFIX" ]; then
+          "$PY" -I -c '
+        import json, sys
+        src, dst, prefix = sys.argv[1:4]
+        doc = json.load(open(src, encoding="utf-8"))
+        for run in doc.get("runs", []):
+            for res in run.get("results", []):
+                for loc in res.get("locations", []):
+                    art = loc.get("physicalLocation", {}).get("artifactLocation", {})
+                    if art.get("uri") and not art["uri"].startswith(prefix):
+                        art["uri"] = prefix + art["uri"]
+        json.dump(doc, open(dst, "w", encoding="utf-8"), indent=2)
+        ' "$SARIF" "$REPORT/findings.repo-root.sarif" "$PREFIX"
+          SARIF="$REPORT/findings.repo-root.sarif"
+        fi
+        {
+          echo "report-dir=$REPORT"
+          echo "sarif=$SARIF"
+          echo "findings=$COUNT"
+        } >> "$GITHUB_OUTPUT"
+        {
+          echo "### securityaiaudit"
+          echo ""
+          echo "- Findings (evidence-gated): $COUNT"
+          echo "- Native sweep hypotheses: \`$REPORT/raw/\` (not uploaded as alerts; an auditor must refute or confirm them)"
+          echo "- Report: \`$REPORT/REPORT.md\`"
+        } >> "$GITHUB_STEP_SUMMARY"
