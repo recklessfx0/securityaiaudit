@@ -35,6 +35,7 @@ $AUDIT coverage <target> --set <path> --status full|skimmed|not-reviewed|out-of-
 $AUDIT new-finding <target> ...         # one finding as soon as it has a trace (+ --validation-plan)
 $AUDIT reject <target> ...              # a candidate Pass B disproved, with the reason (kept for resumes)
 $AUDIT compare <target> --baseline <prev report> --carry-over   # follow-up audit: NEW/PERSISTENT/REGRESSED/FIXED/MISSING
+$AUDIT patch <target> --finding F-### --file fix.diff           # attach a fix diff (must apply cleanly); no args = recheck all
 $AUDIT spotcheck <target> [--record F-### --result pass|fail]   # pre-final semantic spot-check
 $AUDIT validate <target>                # schema + file:line evidence + secret redaction + consistency
 $AUDIT finish <target>                  # validate + learn + render + summary.json
@@ -75,7 +76,10 @@ Every finding MUST contain:
 4. **Impact** in concrete terms (what an attacker gets) + affected assets.
 5. **Verification status**: `Confirmed` (reproduced / tool-verified) · `Probable` (full static trace, no runtime proof) · `Possible` (plausible, a link in the chain unverified).
 6. **Standards mapping**: CWE, OWASP Top 10:2025, ASVS 5.0 requirement, (API/LLM/ASI ids if relevant).
-7. **Fix**: minimal safe patch + regression test idea.
+7. **Fix**: minimal safe patch + regression test idea. When you attach the patch as a diff
+   (`new-finding --patch fix.diff` or `audit.py patch --finding F-### --file fix.diff`), it is stored as
+   `patches/F-###.patch` and `validate` fails if it no longer applies cleanly to the audited tree, exactly like a stale
+   snippet. A patch is a proposal for the owner: never apply it to their tree yourself, and never put a secret in it.
 Do NOT invent CVE ids, package versions, function names, line numbers or tool output. If you did not read it, you do not cite it.
 Line numbers are evidence: re-check them after any edit (`audit.py validate` fails when the file is missing or the
 line is out of range). Cite the exact line that carries the sink, not the top of the file.
@@ -148,6 +152,12 @@ If you find a live-looking secret: report location + type + redacted preview (fi
 - Group by root cause; one finding per root cause, list all instances.
 - Include **positive findings** (controls that work) — they calibrate trust in the report.
 - Each fix: smallest patch, framework-idiomatic, plus a test. Prefer systemic fixes (central authz check, query builder, output-encoding helper) over per-instance patches.
+- **Regression-test workflow** (`regression_test`): describe a local, harmless test that *fails on the audited code and
+  passes with the patch* — e.g. a unit test that sends `' OR 1=1--` to the repository function and asserts it is bound
+  as a parameter, or a request test asserting user B gets 403 on user A's object. Name the test file and the command
+  that runs it. The owner runs it (red), applies `patches/F-###.patch` (`git apply --check` first), runs it again
+  (green). The auditor does not run it against anything but a local or owner-approved staging setup, and it never
+  carries a weaponised payload (no reverse shells, no data exfiltration).
 - Distinguish: *vulnerability* (exploitable now) vs *weakness* (needs another flaw) vs *hardening*.
 - Language: write the report in the language the user wrote to you in (Bosnian/Croatian/Serbian, German, English supported); keep code, CWE ids and tool output untranslated. `audit.py` generates English section headings only — the executive summary, finding prose and fixes must still be in the user's language.
 

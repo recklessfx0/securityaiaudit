@@ -476,6 +476,7 @@ This helps catch "rules file backdoor" attacks before they reach your agents.
 | `audit.py coverage <target> [--set <path> --status …]` | Show or update the coverage ledger (`coverage.json` → `coverage.md`; requires `--reason` for gaps). |
 | `audit.py new-finding <target> …` | Append one finding (auto-captures cited code; supports `--validation-plan`) and render its Markdown. |
 | `audit.py reject <target> [--list \| --candidate …]` | Record or list Pass B disproved candidates so resumed audits skip known false positives. |
+| `audit.py patch <target> [--finding F-### --file fix.diff]` | Attach a fix diff to a finding as `patches/F-###.patch` after checking that it applies cleanly to the audited code (stdlib, no `git`/`patch` binary, nothing in the target is touched). Without arguments: recheck every attached patch. `validate` runs the same check. |
 | `audit.py compare <target> --baseline <prev report> [--carry-over]` | Follow-up audits: classify findings as NEW / PERSISTENT / REGRESSED / FIXED / MISSING / REFUTED against a previous report, and carry over refutations whose code is unchanged. Rendered into `REPORT.md` and `summary.json`. |
 | `audit.py spotcheck <target> [--record F-### --result …]` | Pre-final semantic spot-check sampling P0/P1 + next findings (`SPOT-CHECK.md`). |
 | `audit.py validate <target> [--strict]` | Evidence gate: schema, file/line, snippet anchor, trace refs, CWE/OWASP/CVSS, coverage, spot-check, secrets. |
@@ -552,7 +553,7 @@ Findings map to recognised standards, so they slot into existing security progra
 
 | Action | Network | What is sent |
 |---|---|---|
-| `modules`, `init`, `scan --native-only`, `db`, `coverage`, `reject`, `compare`, `spotcheck`, `validate`, `render`, `finish` | none | nothing |
+| `modules`, `init`, `scan --native-only`, `db`, `coverage`, `reject`, `compare`, `patch`, `spotcheck`, `validate`, `render`, `finish` | none | nothing |
 | `deps` (default) | none | nothing |
 | `deps --online` *(asks first)* | api.osv.dev, api.first.org, cisa.gov | package names + versions; CVE IDs; KEV list is downloaded |
 | `deps --online --euvd` | + euvdservices.enisa.europa.eu | CVE IDs |

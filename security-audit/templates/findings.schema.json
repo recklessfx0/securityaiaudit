@@ -76,7 +76,8 @@
           "impact": {"type": "string"},
           "poc": {"type": "string"},
           "fix": {"type": "string"},
-          "regression_test": {"type": "string"},
+          "regression_test": {"type": "string", "description": "the local, harmless test that fails before the fix and passes after it (see 00-methodology.md, regression-test workflow)"},
+          "patch": {"type": "string", "pattern": "^patches/F-[0-9]{3,}\\.patch$", "description": "unified diff that fixes the finding, relative to the report dir (`new-finding --patch` / `audit.py patch`). `validate` checks that it applies cleanly to the audited tree."},
           "validation_plan": {"type": "string", "description": "Recommended for Probable/Possible: the exact local or staging check that would confirm or disprove the issue. Listed in NEEDS-VALIDATION.md."},
           "references": {"type": "array", "items": {"type": "string"}},
           "tags": {"type": "array", "items": {"type": "string"}}

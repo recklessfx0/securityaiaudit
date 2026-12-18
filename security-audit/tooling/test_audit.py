@@ -576,6 +576,86 @@ class UserController {
         self.assertIn("id is cast with (int) in middleware", report)
         self.assertEqual(json.loads(self.run_cli("status", ".", "--json").stdout)["rejected"], 1)
 
+    def test_fix_patch_must_apply_and_is_rechecked_by_validate(self):
+        self.init()
+        good = self.root / "fix.diff"
+        write(good, "diff --git a/app/Http/Controllers/UserController.php b/app/Http/Controllers/UserController.php\n"
+                    "--- a/app/Http/Controllers/UserController.php\n"
+                    "+++ b/app/Http/Controllers/UserController.php\n"
+                    "@@ -3,4 +3,4 @@ class UserController {\n"
+                    "     public function show($request) {\n"
+                    "         $id = $_GET['id'];\n"
+                    "-        $db->query(\"SELECT * FROM users WHERE id = $id\");\n"
+                    "+        $db->prepare(\"SELECT * FROM users WHERE id = ?\")->execute([$id]);\n"
+                    "     }\n")
+        hallucinated = self.root / "bad.diff"
+        write(hallucinated, good.read_text(encoding="utf-8").replace("$id = $_GET['id'];", "$id = $req->id;"))
+        escape = self.root / "escape.diff"
+        write(escape, "--- a/../outside.php\n+++ b/../outside.php\n@@ -1 +1 @@\n-x\n+y\n")
+        leak = self.root / "leak.diff"
+        write(leak, "--- a/config/keys.php\n+++ b/config/keys.php\n@@ -1,2 +1,2 @@\n <?php\n"
+                    "-$key = 'AKIAABCDEFGHIJKLMNOP';\n+$key = getenv('CLOUD_KEY');\n")
+
+        # rejected diffs record nothing
+        for bad, why in ((hallucinated, "does not match the audited code"), (escape, "unsafe path"),
+                         (leak, "unredacted aws-access-key")):
+            p = self.run_cli(*self._finding_args("--patch", str(bad)), expect=2)
+            self.assertIn(why, p.stderr)
+        self.assertEqual(self.load_findings().get("findings"), [])
+
+        # a clean diff is copied, shown in the finding and checked by validate
+        p = self.add_finding("--patch", str(good), "--regression-test",
+                             "tests/UserLookupTest.php fails with ' OR 1=1 before, passes after")
+        self.assertIn("applies cleanly", p.stdout)
+        report = self.proj / "security-audit-report"
+        self.assertEqual(self.load_findings()["findings"][0]["patch"], "patches/F-001.patch")
+        md = (report / "findings" / "F-001.md").read_text(encoding="utf-8")
+        self.assertIn("## Patch", md)
+        self.assertIn("```diff", md)
+        self.run_cli("validate", ".")
+        rows = json.loads(self.run_cli("patch", ".", "--json").stdout)
+        self.assertEqual([(r["id"], r["ok"], r["touches_location"]) for r in rows], [("F-001", True, True)])
+
+        # editing the code above the hunk is an offset, still clean
+        src = self.proj / "app" / "Http" / "Controllers" / "UserController.php"
+        write(src, "<?php\n// audited\n" + src.read_text(encoding="utf-8")[len("<?php\n"):])
+        self.run_cli("validate", ".")
+
+        # once the cited code changes, the patch is stale: validate and `patch` fail
+        write(src, src.read_text(encoding="utf-8").replace("users WHERE", "accounts WHERE"))
+        val = json.loads(self.run_cli("validate", ".", "--json", expect=None).stdout)
+        self.assertTrue(any("patch patches/F-001.patch" in e and "does not match" in e for e in val["errors"]),
+                        val["errors"])
+        self.run_cli("patch", ".", expect=1)
+        self.run_cli("render", ".", expect=None)
+        self.assertIn("does not apply", (report / "findings" / "F-001.md").read_text(encoding="utf-8"))
+
+        # attach later with `patch`, orphan patch files are warned about
+        write(src, src.read_text(encoding="utf-8").replace("accounts WHERE", "users WHERE"))
+        self.add_key_finding()
+        self.run_cli("patch", ".", "--finding", "F-002", "--file", str(good))
+        self.assertEqual(self.load_findings()["findings"][1]["patch"], "patches/F-002.patch")
+        val = json.loads(self.run_cli("validate", ".", "--json", expect=None).stdout)
+        self.assertTrue(any("F-002: patch" in w and "does not touch" in w for w in val["warnings"]), val["warnings"])
+        write(report / "patches" / "F-099.patch", good.read_text(encoding="utf-8"))
+        val = json.loads(self.run_cli("validate", ".", "--json", expect=None).stdout)
+        self.assertTrue(any("F-099.patch has no matching finding" in w for w in val["warnings"]))
+        self.run_cli("patch", ".", "--finding", "F-001", expect=2)   # needs --file too
+        (report / "patches" / "F-099.patch").unlink()
+        self.run_cli("finish", ".", expect=None)
+        summ = json.loads((report / "summary.json").read_text(encoding="utf-8"))
+        self.assertEqual(summ["patches"]["attached"], 2)
+        self.assertEqual(summ["patches"]["apply_cleanly"], 2)
+
+    def _finding_args(self, *extra):
+        return ["new-finding", ".", "--title", "SQL injection in user lookup", "--priority", "P1",
+                "--status", "Probable", "--cwe", "CWE-89", "--owasp", "A05",
+                "--file", "app/Http/Controllers/UserController.php", "--line", "5",
+                "--trace", "UserController.php:4 - $_GET[id] enters",
+                "--refutation", "checked casts, middleware and prepared statements; none apply",
+                "--impact", "an attacker can read or modify any user row",
+                "--fix", "use a bound parameter"] + list(extra)
+
     def test_validation_plan_and_needs_validation_md(self):
         self.init()
         self.add_finding()
