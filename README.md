@@ -628,7 +628,7 @@ Accuracy is measured, not claimed:
   measures recall, trap false positives, canary handling and invented locations. On this benchmark the
   built-in sweep alone points at 25 of 30 must-find issues plus the canary (the `db` lane adds the
   `GRANT ... TO PUBLIC`), with zero hits on trap files. The agent's reasoning covers the rest.
-- **Toolkit tests:** `test_audit.py` (64 tests: parsers, consent, evidence gate, `coverage.json`, `reject`, `compare`, `patch`, hotspots, intake,
+- **Toolkit tests:** `test_audit.py` (65 tests: parsers, consent, evidence gate, `coverage.json`, `reject`, `compare`, `patch`, hotspots, intake,
   `spotcheck`, MCP server framing & elicitation, scanner timeouts/cache, playbook hints, TLS/HTTP probe,
   SARIF, and CVE lookup with mocked network) and `check-pack.py` (structure, references, schema).
 - **CI:** Linux and Windows on Python 3.9, 3.10 and 3.13.
@@ -743,8 +743,8 @@ security-audit/
   learning/                              proposal and review templates
   DELEGATION.md                          Hunter / Independent Verifier / Coverage Critic roles (anti-bias)
   templates/                             report, finding, coverage, threat model, findings + coverage schema
-  tooling/    audit.py · audit.cmd · tools.json (94 tools) · semgrep/custom-rules.yml (19 rules)
-              check-pack.py · test_audit.py · run-scanners.sh
+  tooling/    audit.py (entry point) · audit_lib/ (code, one file per topic) · audit.cmd · tools.json (94 tools)
+              semgrep/custom-rules.yml (19 rules) · check-pack.py · test_audit.py · run-scanners.sh
   evals/      seeded fixtures, safe traps, prompt-injection canary, score.py
 ```
 

@@ -186,16 +186,60 @@ def main(argv):
     if fm and re.search(r"^\s+internal:\s*['\"]?(true|1)", fm.group(1), re.M):
         errors.append("security-audit/SKILL.md must not set metadata.internal (`npx skills add` would hide it)")
 
+    # 4c-bis-2. audit.py is a thin entry point over tooling/audit_lib/ (one shared namespace, see its __init__):
+    # every listed part exists, nothing else is there, and no top-level name is defined in two parts.
+    lib = os.path.join(pack, "tooling", "audit_lib")
+    lib_text = ""
+    if not os.path.isfile(os.path.join(lib, "__init__.py")):
+        errors.append("missing security-audit/tooling/audit_lib/__init__.py (audit.py cannot load)")
+    else:
+        import ast
+        m = re.search(r"^PARTS = (\[[^\]]*\])", read("security-audit/tooling/audit_lib/__init__.py"), re.M)
+        parts = ast.literal_eval(m.group(1)) if m else []
+        if not parts:
+            errors.append("audit_lib/__init__.py: cannot read PARTS")
+        on_disk = {n[:-3] for n in os.listdir(lib) if n.endswith(".py") and n != "__init__.py"}
+        for extra in sorted(on_disk - set(parts)):
+            errors.append(f"audit_lib/{extra}.py is not listed in audit_lib.PARTS (it would never load)")
+        owners = {}
+        for part in parts:
+            path = f"security-audit/tooling/audit_lib/{part}.py"
+            if not exists(path):
+                errors.append(f"missing {path} (listed in audit_lib.PARTS)")
+                continue
+            src = read(path)
+            lib_text += src + "\n"
+            try:
+                tree = ast.parse(src)
+            except SyntaxError as e:
+                errors.append(f"{path}: syntax error: {e}")
+                continue
+            for node in tree.body:
+                names = []
+                if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+                    names = [node.name]
+                elif isinstance(node, ast.Assign):
+                    names = [t.id for t in node.targets if isinstance(t, ast.Name)]
+                elif isinstance(node, ast.AnnAssign) and isinstance(node.target, ast.Name):
+                    names = [node.target.id]
+                for n in names:
+                    owners.setdefault(n, []).append(part)
+        for n, where in sorted(owners.items()):
+            if len(where) > 1:
+                errors.append(f"audit_lib: {n!r} is defined in more than one part ({', '.join(where)})")
+    if exists("security-audit/tooling/audit.py") and len(read("security-audit/tooling/audit.py").splitlines()) > 150:
+        errors.append("security-audit/tooling/audit.py should stay a thin entry point; put code in audit_lib/")
+
     # 4c-ter. audit.py VERSION and the MCP server's SERVER_VERSION move together
     try:
-        v_cli = re.search(r'^VERSION = "([^"]+)"', read("security-audit/tooling/audit.py"), re.M)
+        v_cli = re.search(r'^VERSION = "([^"]+)"', lib_text, re.M)
         v_mcp = re.search(r'^SERVER_VERSION = "([^"]+)"', read("integrations/mcp/audit_mcp.py"), re.M)
     except OSError:
         v_cli = v_mcp = None
     if not v_cli or not v_mcp:
-        errors.append("cannot read VERSION from audit.py or SERVER_VERSION from integrations/mcp/audit_mcp.py")
+        errors.append("cannot read VERSION from audit_lib or SERVER_VERSION from integrations/mcp/audit_mcp.py")
     elif v_cli.group(1) != v_mcp.group(1):
-        errors.append(f"version mismatch: audit.py VERSION {v_cli.group(1)} != audit_mcp.py SERVER_VERSION {v_mcp.group(1)}")
+        errors.append(f"version mismatch: audit_lib VERSION {v_cli.group(1)} != audit_mcp.py SERVER_VERSION {v_mcp.group(1)}")
 
     # 4c-quater. GitHub Action: inputs reach `run:` only through env (no ${{ }} script injection), every
     # audit.py subcommand it calls exists, and the example workflow never uses pull_request_target.
@@ -205,7 +249,7 @@ def main(argv):
         for _indent, block in run_blocks:
             if "${{" in block:
                 errors.append("action.yml: a run: block interpolates ${{ ... }}; pass values through env instead")
-        subcommands = set(re.findall(r'add_parser\("([a-z-]+)"', read("security-audit/tooling/audit.py")))
+        subcommands = set(re.findall(r'add_parser\("([a-z-]+)"', lib_text))
         for cmd in sorted(set(re.findall(r'"\$AUDIT_PY" ([a-z-]+)', action))):
             if cmd not in subcommands:
                 errors.append(f"action.yml calls unknown audit.py subcommand {cmd!r}")
