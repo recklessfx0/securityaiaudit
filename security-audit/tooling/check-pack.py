@@ -176,6 +176,16 @@ def main(argv):
         if exists(rel) and "security-audit/SKILL.md" not in read(rel):
             errors.append(f"{rel} must point to security-audit/SKILL.md")
 
+    # 4c-bis. `npx skills add` installs security-audit/ as one skill and rejects a SKILL.md whose frontmatter lacks
+    # a string name or description, or hides it when metadata.internal is set (verified with skills 1.x).
+    fm = re.match(r"^---\r?\n(.*?)\r?\n---\r?\n", skill, re.S) if skill else None
+    fields = dict(re.findall(r"^([\w-]+):[ \t]*(.*)$", fm.group(1), re.M)) if fm else {}
+    if fields.get("name", "").strip() != "security-audit" or not fields.get("description", "").strip():
+        errors.append("security-audit/SKILL.md needs YAML frontmatter with name: security-audit and a description "
+                      "(`npx skills add` skips it otherwise)")
+    if fm and re.search(r"^\s+internal:\s*['\"]?(true|1)", fm.group(1), re.M):
+        errors.append("security-audit/SKILL.md must not set metadata.internal (`npx skills add` would hide it)")
+
     # 4d. playbook.json: modules exist, tools are in the catalog, ids unique, commands consent-marked
     try:
         playbook = json.loads(read("security-audit/playbook.json"))

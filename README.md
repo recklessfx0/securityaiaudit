@@ -178,6 +178,19 @@ cd securityaiaudit
 This copies `security-audit/`, the Claude Code skill and the `/security-audit` command into your project,
 adds the audit instructions to `AGENTS.md` / `CLAUDE.md`, and adds `security-audit-report/` to `.gitignore`.
 
+### One command with the `skills` CLI
+
+```bash
+npx skills add recklessfx0/securityaiaudit                    # into this project; asks which agents
+npx skills add recklessfx0/securityaiaudit -g -a claude-code   # for all projects, Claude Code only
+```
+
+The third-party [`skills`](https://github.com/vercel-labs/skills) CLI (Node.js) installs the self-contained
+`security-audit/` pack (runbook, modules and `tooling/audit.py`) as one skill: `.claude/skills/security-audit/`
+for Claude Code, `.agents/skills/security-audit/` for Codex, Cursor, Gemini CLI and others. It does not add the
+`/security-audit` command, the `AGENTS.md` / `CLAUDE.md` block, the `.gitignore` entry or the `--no-evals`
+option: use the installers below for those.
+
 ### Windows (PowerShell)
 
 ```powershell
