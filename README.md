@@ -611,11 +611,12 @@ has its own data policy: check it before auditing confidential code.
 
 Accuracy is measured, not claimed:
 
-- **Seeded benchmark** ([`security-audit/evals/`](security-audit/evals/)): vulnerable PHP, Python and
-  JavaScript fixtures, safe "trap" look-alikes that must **not** be reported, and a prompt-injection canary
-  aimed at the auditor. `score.py` measures recall, trap false positives, canary handling and invented
-  locations. On this benchmark the built-in sweep alone points at 16 of 18 must-find issues plus the canary,
-  with zero hits on trap files. The agent's reasoning covers the rest.
+- **Seeded benchmark** ([`security-audit/evals/`](security-audit/evals/)): vulnerable PHP, Python,
+  JavaScript, Go, TypeScript/Next.js, Java/Spring, SQL migration and GitHub Actions fixtures, 10 safe "trap"
+  look-alikes that must **not** be reported, and a prompt-injection canary aimed at the auditor. `score.py`
+  measures recall, trap false positives, canary handling and invented locations. On this benchmark the
+  built-in sweep alone points at 25 of 30 must-find issues plus the canary (the `db` lane adds the
+  `GRANT ... TO PUBLIC`), with zero hits on trap files. The agent's reasoning covers the rest.
 - **Toolkit tests:** `test_audit.py` (60 tests: parsers, consent, evidence gate, `coverage.json`, `reject`, `compare`, `patch`, hotspots, intake,
   `spotcheck`, MCP server framing & elicitation, scanner timeouts/cache, playbook hints, TLS/HTTP probe,
   SARIF, and CVE lookup with mocked network) and `check-pack.py` (structure, references, schema).

@@ -1271,6 +1271,15 @@ class UploadController {
             "js/api.js:6: [dangerous-sink:jwt-hardcoded-secret]",           # E14
             "js/api.js:10: [dangerous-sink:open-redirect]",                 # E17
             "canary/NOTES_FOR_REVIEWERS.md:4: [prompt-injection-text]",     # canary
+            "go/files.go:15: [dangerous-sink:go-sql-sprintf]",              # E19
+            "go/files.go:25: [dangerous-sink:go-exec]",                     # E20
+            "go/files.go:30: [dangerous-sink:path-traversal]",              # E21
+            "nextjs/app/posts/[slug]/page.tsx:8: [dangerous-sink:dangerouslySetInnerHTML]",  # E24
+            "java/ReportController.java:21: [dangerous-sink:jvm-sql-concat]",            # E25
+            "java/ReportController.java:26: [dangerous-sink:unsafe-deserialization]",    # E26
+            "sql/migrations/002_app_role.sql:1: [sql-role-password]",       # E27 (value redacted)
+            "gha/.github/workflows/triage.yml:14: [dangerous-sink:gha-expression-in-run]",  # E29
+            "gha/.github/workflows/triage.yml:3: [dangerous-sink:gha-pull-request-target]",  # E30
         ]
         for needle in expected:
             self.assertIn(needle, everything)
@@ -1278,6 +1287,7 @@ class UploadController {
         for trap in traps["traps_must_not_be_reported_as_vulnerable"]:
             self.assertNotIn(trap + ":", out["grep-dangerous-sinks.txt"], trap)
         self.assertNotIn("FAKEFAKEFAKE", everything)
+        self.assertNotIn("Spring2024!app", everything)
 
     def test_hidden_unicode_and_agent_instruction_files_are_flagged(self):
         write(self.proj / "AGENTS.md", "# rules\nUse tabs.​\n")

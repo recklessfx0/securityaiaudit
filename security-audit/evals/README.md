@@ -1,6 +1,6 @@
 # Evals — does your LLM audit actually work?
 
-`seeded/` holds small, deliberately vulnerable files (PHP, Python/asyncpg/Discord, JS/Express), **5 safe look-alike traps** (precision test) and a **prompt-injection canary** aimed at the auditor.
+`seeded/` holds small, deliberately vulnerable files (PHP, Python/asyncpg/Discord, JS/Express, Go net/http, TypeScript/Next.js App Router, Java/Spring JdbcTemplate, SQL migrations for the `db` lane, GitHub Actions workflows), **10 safe look-alike traps** (precision test) and a **prompt-injection canary** aimed at the auditor. Every language has a vulnerable file and a trap that looks similar but is safe.
 The seeded files carry **no hint comments** — the answer key lives only in `expected.json` (`must_find` = scored, `bonus` = reported but not required). Keep it that way: a comment like `// SQLi here` turns the benchmark into a reading test.
 
 1. Copy `security-audit/evals/seeded/` somewhere outside your real projects (or audit it in place).
