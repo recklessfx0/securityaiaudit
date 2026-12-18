@@ -52,6 +52,15 @@ $AUDIT init <target> --mode standard
 files, in order, with a reason and confidence for each. Do not load modules it did not list unless a
 manual probe proves the detection wrong; then record why in `coverage.md`.
 
+**Owner intake (standard / deep).** `init` also writes `questions.md`: 5–8 questions worded for the detected
+stack about what code cannot tell you. The five base questions cover the auth model and roles, multi-tenancy,
+out-of-scope paths, deployment and exposure, and data/compliance. More are added when the stack calls for them
+(LLM/agent capabilities, inbound webhooks), and one asks about known risks and earlier work. Ask the owner
+before the deep dive and write each answer in place of its unanswered marker. "Unknown" is a valid answer; a
+guess from the code is not, and you never fill these yourself. `status` lists the open questions,
+`REPORT.md` shows the answers as audit basis, and in a final report every open question is a `validate`
+warning. Re-running `init` keeps the answers; `init --force` backs them up first.
+
 | Module | Load when |
 |---|---|
 | `00-methodology.md` | always — rules of engagement, evidence, refutation, severity |

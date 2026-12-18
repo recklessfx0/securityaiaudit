@@ -516,6 +516,7 @@ security-audit-report/            # git-ignored by the installer; may contain se
 ├── coverage.md                   # rendered ledger: reviewed / skimmed / not reviewed + ASVS matrix
 ├── inventory.md / .json          # stack, entry points, routes, hotspot ranking, risky files
 ├── threat-model.md               # STRIDE model (standard / deep)
+├── questions.md                  # owner intake: auth, tenancy, scope, deployment, compliance (standard / deep)
 ├── deps-inventory.json           # dependencies parsed from lockfiles
 ├── vuln-audit.md / .json         # known CVEs + upgrade plan (after deps --online)
 ├── db-audit.md / .json           # database candidates
@@ -583,7 +584,7 @@ Accuracy is measured, not claimed:
   aimed at the auditor. `score.py` measures recall, trap false positives, canary handling and invented
   locations. On this benchmark the built-in sweep alone points at 16 of 18 must-find issues plus the canary,
   with zero hits on trap files. The agent's reasoning covers the rest.
-- **Toolkit tests:** `test_audit.py` (56 tests: parsers, consent, evidence gate, `coverage.json`, `reject`, `compare`, hotspots,
+- **Toolkit tests:** `test_audit.py` (58 tests: parsers, consent, evidence gate, `coverage.json`, `reject`, `compare`, hotspots, intake,
   `spotcheck`, MCP server framing & elicitation, scanner timeouts/cache, playbook hints, TLS/HTTP probe,
   SARIF, and CVE lookup with mocked network) and `check-pack.py` (structure, references, schema).
 - **CI:** Linux and Windows on Python 3.9, 3.10 and 3.13.

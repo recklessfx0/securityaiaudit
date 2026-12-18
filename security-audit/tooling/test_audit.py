@@ -21,6 +21,7 @@ sys.dont_write_bytecode = True
 
 HERE = Path(__file__).resolve().parent
 AUDIT = HERE / "audit.py"
+INTAKE_PLACEHOLDER = "_(unanswered)_"
 
 
 def write(path: Path, text: str) -> None:
@@ -643,6 +644,55 @@ class UserController {
         self.assertTrue(data["initialised"])
         self.assertIn("next", data)
         self.assertEqual(data["findings"], 0)
+
+    def test_init_writes_intake_questions_and_status_tracks_answers(self):
+        report = self.proj / "security-audit-report"
+        self.init()
+        qpath = report / "questions.md"
+        text = qpath.read_text(encoding="utf-8")
+        qs = re.findall(r"(?m)^## Q(\d+)\. (.+)$", text)
+        self.assertTrue(5 <= len(qs) <= 8, qs)
+        self.assertIn("Laravel", text)                        # worded for the detected stack
+        self.assertIn("`app/`", text)                         # scope question lists real components
+        self.assertEqual(text.count("**Answer:**"), len(qs))
+        st = json.loads(self.run_cli("status", ".", "--json").stdout)
+        self.assertEqual((st["intake"]["questions"], st["intake"]["answered"]), (len(qs), 0))
+        self.assertTrue(any("intake questions" in s for s in st["next"]))
+
+        # owner answers two; a TODO is not an answer
+        parts = text.split("_(unanswered)_")
+        text = parts[0] + "Session cookie login; roles user and admin; only admins create admins." + parts[1] + \
+            "Unknown - single tenant as far as the owner knows." + parts[2] + "TODO" + "_(unanswered)_".join(parts[3:])
+        write(qpath, text)
+        st = json.loads(self.run_cli("status", ".", "--json").stdout)
+        self.assertEqual(st["intake"]["answered"], 2)
+        self.assertEqual(st["intake"]["open"][0], "Q3")
+        self.init()                                           # re-init keeps the answers
+        self.assertIn("only admins create admins", qpath.read_text(encoding="utf-8"))
+
+        # the report lists the answers as audit basis; a final report with open questions is a warning
+        self.run_cli("render", ".")
+        md = (report / "REPORT.md").read_text(encoding="utf-8")
+        self.assertIn("**Owner intake** (`questions.md`): 2 of %d answered; still open: Q3" % len(qs), md)
+        self.assertIn("only admins create admins", md)
+        data = self.load_findings()
+        data["meta"]["status"] = "final"
+        write(report / "findings.json", json.dumps(data))
+        val = json.loads(self.run_cli("validate", ".", "--json", expect=None).stdout)
+        self.assertTrue(any("owner intake questions Q3" in w for w in val["warnings"]))
+        summary_like = json.loads(self.run_cli("status", ".", "--json").stdout)["intake"]
+        self.assertEqual(summary_like["answered"], 2)
+
+        # --force regenerates but backs up recorded answers first
+        self.run_cli("init", ".", "--mode", "standard", "--force")
+        self.assertTrue(list(report.glob("questions.md.bak-*")))
+        self.assertIn(INTAKE_PLACEHOLDER, qpath.read_text(encoding="utf-8"))
+
+    def test_triage_mode_has_no_intake_questionnaire(self):
+        self.run_cli("init", ".", "--mode", "triage")
+        self.assertFalse((self.proj / "security-audit-report" / "questions.md").exists())
+        st = json.loads(self.run_cli("status", ".", "--json").stdout)
+        self.assertIsNone(st["intake"])
 
     def test_detect_write_creates_inventory(self):
         self.run_cli("detect", ".", "--write")

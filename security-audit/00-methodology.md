@@ -24,7 +24,8 @@ format are not improvised:
 AUDIT="python3 security-audit/tooling/audit.py"
 $AUDIT modules <target>                 # exact modules to load (reads modules.json)
 $AUDIT tools --installed                # optional cross-platform tools; nothing is run
-$AUDIT init <target> --mode standard    # report skeleton: findings.json, coverage.md, inventory.md, raw/
+$AUDIT init <target> --mode standard    # report skeleton: findings.json, coverage.md, inventory.md, raw/,
+                                        # questions.md (owner intake: ask, record answers, never guess)
 $AUDIT scan <target> --plan             # propose external tools; ask the owner before running them
 $AUDIT scan <target> --native-only      # built-in sweeps only (no external tools)
 $AUDIT db <target>                      # static database design/migration/query/cache candidates

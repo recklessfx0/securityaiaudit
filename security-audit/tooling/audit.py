@@ -1970,6 +1970,126 @@ def cmd_tools(args) -> int:
     return 0
 
 
+# ---------------------------------------------------------------------------
+# owner intake questionnaire (questions.md)
+# ---------------------------------------------------------------------------
+
+QUESTIONS_MD = "questions.md"
+INTAKE_MODES = ("standard", "deep")
+INTAKE_UNANSWERED = "_(unanswered)_"
+INTAKE_MAX = 8
+
+
+def _labels(items) -> list:
+    return [x.get("label", x.get("id", "?")) if isinstance(x, dict) else str(x) for x in items or []]
+
+
+def build_intake_questions(inv: dict) -> list:
+    """5-8 owner questions, worded for the detected stack, about what code cannot tell an auditor."""
+    frameworks = _labels(inv.get("frameworks"))
+    languages = _labels(inv.get("languages"))
+    stack = ", ".join(frameworks or languages) or "not detected"
+    trust = set(inv.get("trust_boundaries") or [])
+    stores = list(OrderedDict.fromkeys(_labels(inv.get("databases")) + list(inv.get("data_stores") or [])))
+    routes = len((inv.get("entrypoints") or {}).get("routes") or [])
+    rule_ids = {r.get("id") for r in inv.get("rules") or [] if isinstance(r, dict)}
+    comps = [c["path"] for c in inv.get("components") or [] if isinstance(c, dict) and c.get("path")]
+    deploy_files = [f for f in (inv.get("ci_cd") or []) if re.search(r"docker|compose|\.tf$|workflows|gitlab|jenkins", f, re.I)]
+    q = []
+
+    auth_hint = "the identity provider in use" if "identity provider" in trust else "sessions, tokens or API keys"
+    q.append(("auth", "Authentication and roles",
+              "How do users and services authenticate to the application (detected stack: %s; for example %s)? "
+              "Which roles or permission levels exist, who can grant the highest one, and are there "
+              "unauthenticated endpoints that are meant to be public?" % (stack, auth_hint),
+              "Authorisation findings depend on the intended access model; code shows what is checked, not what "
+              "should be (`06-authn-authz-session.md`)."))
+    q.append(("tenancy", "Multi-tenancy and data ownership",
+              "Does one deployment serve several customers, organisations or users whose data must stay separate? "
+              "If so, what scopes a record to its owner%s, and is any data intentionally shared?"
+              % ((" in " + ", ".join(stores[:3])) if stores else ""),
+              "Object-level authorisation (BOLA/IDOR) can only be judged against the intended ownership rule."))
+    q.append(("scope", "Scope and exclusions",
+              "Which paths are not deployed or are out of scope (legacy code, vendored copies, examples, internal "
+              "tools)?%s Is anything in scope that is not in this repository (separate services, infrastructure)?"
+              % ((" Top-level components detected: " + ", ".join("`%s/`" % c for c in comps[:8]) + ".") if comps else ""),
+              "Every out-of-scope row in `coverage.json` needs a reason; the owner's answer is that reason."))
+    q.append(("deployment", "Deployment and exposure",
+              "How is it deployed and exposed: internet-facing or internal only, behind which proxy, WAF or CDN, "
+              "and which branch or configuration is production?%s Are debug modes and admin interfaces disabled "
+              "there?" % ((" Deployment files detected: " + ", ".join("`%s`" % f for f in deploy_files[:4]) + ".")
+                          if deploy_files else ""),
+              "Exposure decides priority: the same bug is P1 on the internet and P3 behind a VPN."))
+    q.append(("compliance", "Data and compliance",
+              "Which personal, health or payment data does it process, and which rules or targets apply (GDPR, "
+              "PCI DSS, HIPAA, SOC 2, ISO 27001, others)?%s"
+              % (" A payment integration was detected: is card data ever handled directly?"
+                 if "third-party payments" in trust else ""),
+              "Sets the compliance lens (`15-privacy-compliance.md`) and which data-exposure findings matter most."))
+    if "llm" in rule_ids or "LLM provider" in trust:
+        q.append(("llm", "LLM / agent capabilities",
+                  "What can the LLM or agent features do: which tools, data sources and actions can they reach, and "
+                  "who can influence their input (users, documents, web pages, other systems)?",
+                  "Prompt-injection impact is bounded by the agent's tools and data (`11-llm-ai-agents.md`)."))
+    if "webhooks / queues" in trust or "messaging / community platform" in trust or routes >= 25:
+        q.append(("integrations", "Inbound integrations",
+                  "Which inbound webhooks, callbacks, queues or bot events does it accept%s, and how is each "
+                  "authenticated (signature, shared secret, mTLS, IP allow-list)?"
+                  % ((" (%d routes were detected)" % routes) if routes else ""),
+                  "Unauthenticated callbacks are a common way past the main auth layer."))
+    q.append(("concerns", "Known risks and earlier work",
+              "Are there accepted risks, earlier audits or pentests, known incidents, or areas you are most "
+              "worried about? Anything the auditor should not touch?",
+              "Lets the audit start where the owner already sees risk, and avoids re-reporting accepted risks."))
+    return q[:INTAKE_MAX]
+
+
+def render_questions_md(inv: dict) -> str:
+    qs = build_intake_questions(inv)
+    lines = ["# Owner intake — %s" % Path(inv.get("target", ".")).name, "",
+             "Ask the owner these questions before the deep dive and replace each question's unanswered marker "
+             "with the owner's answer. \"Unknown\" or \"n/a — <why>\" is a valid answer; a guess is not. The auditor "
+             "never fills these from the code. `audit.py status` tracks which are still open, and the report lists "
+             "the answers as the audit basis.", "",
+             "Generated by `audit.py init` from the detected stack (%s)." % (
+                 ", ".join(_labels(inv.get("frameworks")) or _labels(inv.get("languages"))) or "not detected"), ""]
+    for n, (key, title, question, why) in enumerate(qs, 1):
+        lines += ["## Q%d. %s" % (n, title), "<!-- id: %s -->" % key, "", question, "", "> Why: " + why, "",
+                  "**Answer:**", "", INTAKE_UNANSWERED, ""]
+    return "\n".join(lines)
+
+
+def parse_questions_md(text: str) -> list:
+    """[{n, id, title, answer, answered}] from questions.md; tolerant of hand edits around the markers."""
+    out = []
+    blocks = re.split(r"(?m)^## Q(\d+)\.\s*", text)
+    for i in range(1, len(blocks) - 1, 2):
+        n, body = int(blocks[i]), blocks[i + 1]
+        title = body.splitlines()[0].strip() if body.strip() else ""
+        m = re.search(r"<!--\s*id:\s*([\w-]+)\s*-->", body)
+        ans = ""
+        a = re.search(r"\*\*Answer:\*\*(.*)", body, re.S)
+        if a:
+            ans = re.sub(r"<!--.*?-->", "", a.group(1), flags=re.S).strip()
+        answered = bool(ans) and ans != INTAKE_UNANSWERED and not re.fullmatch(r"(?i)(todo|tbd|\?+|-+)\.?", ans)
+        out.append({"n": n, "id": m.group(1) if m else "q%d" % n, "title": title,
+                    "answer": ans if answered else "", "answered": answered})
+    return out
+
+
+def intake_state(out: Path, mode: str = None) -> dict:
+    """None when no questionnaire applies; else counts plus the open question numbers."""
+    path = out / QUESTIONS_MD
+    if not path.is_file():
+        if mode in INTAKE_MODES:
+            return {"file": QUESTIONS_MD, "exists": False, "questions": 0, "answered": 0, "open": []}
+        return None
+    qs = parse_questions_md(read_text(path))
+    return {"file": QUESTIONS_MD, "exists": True, "questions": len(qs),
+            "answered": sum(1 for x in qs if x["answered"]),
+            "open": ["Q%d" % x["n"] for x in qs if not x["answered"]]}
+
+
 def cmd_init(args) -> int:
     target = resolve_target(args)
     out = find_report_dir(target, args.out)
@@ -2010,6 +2130,12 @@ def cmd_init(args) -> int:
     threat_model = PACK_DIR / "templates" / "threat-model.md"
     if threat_model.is_file() and (not (out / "threat-model.md").exists() or args.force):
         write_text(out / "threat-model.md", read_text(threat_model))
+    if args.mode in INTAKE_MODES:
+        qpath = out / QUESTIONS_MD
+        if qpath.exists() and args.force and any(x["answered"] for x in parse_questions_md(read_text(qpath))):
+            shutil.copy2(qpath, qpath.with_name(QUESTIONS_MD + ".bak-" + datetime.now().strftime("%Y%m%d-%H%M%S")))
+        if not qpath.exists() or args.force:
+            write_text(qpath, render_questions_md(inv))
 
     if not existing or args.force:
         data = {
@@ -2046,6 +2172,8 @@ def cmd_init(args) -> int:
     print("  coverage.json   coverage ledger (source of truth; update with `audit.py coverage --set`)")
     print("  coverage.md     coverage ledger rendered from coverage.json")
     print("  threat-model.md STRIDE skeleton (fill the top 3 assets)")
+    if args.mode in INTAKE_MODES:
+        print("  questions.md    owner intake questions (ask the owner; record answers, never guess)")
     print("  raw/            scanner output")
     print("  .audit-state.json")
     print("")
@@ -3625,6 +3753,13 @@ def validate_findings(data: dict, target: Path, out: Path, strict: bool = False)
         warnings.append("threat-model.md is missing for mode %r (STRIDE pass on the top 3 assets)" % meta.get("mode"))
     elif meta.get("mode") in ("standard", "deep") and (out / "threat-model.md").is_file() and "<system>" in read_text(out / "threat-model.md"):
         warnings.append("threat-model.md still contains the template placeholder <system>")
+    if meta.get("status") == "final" and meta.get("mode") in INTAKE_MODES:
+        intake = intake_state(out, meta.get("mode"))
+        if intake and not intake["exists"]:
+            warnings.append("meta.status is final but questions.md (owner intake) is missing")
+        elif intake and intake["open"]:
+            warnings.append("meta.status is final but owner intake questions %s are unanswered; record the answer, "
+                            "or \"unknown\" if the owner does not know" % ", ".join(intake["open"]))
 
     findings = data.get("findings")
     if not isinstance(findings, list):
@@ -4579,6 +4714,18 @@ def render_report_md(data: dict, out: Path) -> str:
     lines.append("- **Scope**: %s" % (", ".join("`%s`" % x for x in scope) or "not recorded"))
     lines.append("- **Out of scope**: %s" % (", ".join(str(x) for x in out_scope) or "not recorded"))
     lines.append("- **Dynamic testing**: %s" % (meta.get("dynamic") or "no"))
+    qpath = out / QUESTIONS_MD
+    if qpath.is_file():
+        qs = parse_questions_md(read_text(qpath))
+        open_q = ["Q%d" % x["n"] for x in qs if not x["answered"]]
+        lines.append("- **Owner intake** (`%s`): %d of %d answered%s" % (
+            QUESTIONS_MD, len(qs) - len(open_q), len(qs),
+            ("; still open: " + ", ".join(open_q) + " (the audit assumed nothing for these)") if open_q else ""))
+        for x in qs:
+            if x["answered"]:
+                answer = " ".join(x["answer"].split())
+                lines.append("  - *%s*: %s" % (md_escape(x["title"]),
+                                               md_escape(answer if len(answer) <= 400 else answer[:397] + "...")))
     consent = load_json(out / "raw" / "_consent.json", {}) or {}
     if consent:
         lines.append("- **Tool consent**: mode `%s`; approved external tools: %s; declined: %s; not installed: %s" % (
@@ -4775,6 +4922,7 @@ def render_report_md(data: dict, out: Path) -> str:
     lines.append("| `%s` | non-Confirmed findings and the check that would confirm or disprove each |" % NEEDS_VALIDATION_MD)
     lines.append("| `%s` | pre-final semantic spot-check checklist (`audit.py spotcheck`) |" % SPOT_CHECK_MD)
     lines.append("| `threat-model.md` | STRIDE model (standard/deep) |")
+    lines.append("| `%s` | owner intake questions and answers (standard/deep) |" % QUESTIONS_MD)
     lines.append("| `db-audit.md` / `db-audit.json` | static database candidates (schema, migrations, queries, config, caching) |")
     lines.append("| `%s` / `%s` | known CVEs in dependencies (OSV, CISA KEV, EPSS, EUVD) and upgrade plan |" % (VULN_MD, VULN_JSON))
     lines.append("| `raw/` | scanner output and `_tools.tsv` / `_consent.json` |")
@@ -5347,6 +5495,7 @@ def build_summary(out: Path, target: Path, data: dict, val: dict) -> dict:
                       "counts": db.get("counts", {}),
                       "report": "db-audit.md" if db else ""},
         "dependencies": dependency_summary(out),
+        "intake": intake_state(out, meta.get("mode")),
         "learning": {"count": len(learning.get("entries") or []),
                       "entries": [{"id": e.get("id"), "title": e.get("title"), "kind": e.get("kind"),
                                    "issue_url": e.get("issue_url")} for e in learning.get("entries") or []]},
@@ -6834,6 +6983,13 @@ def cmd_status(args) -> int:
         next_steps.append("create threat-model.md from templates/threat-model.md")
     elif state.get("mode") in ("standard", "deep") and (out / "threat-model.md").is_file() and "<system>" in read_text(out / "threat-model.md"):
         next_steps.append("fill threat-model.md (STRIDE on the top 3 assets)")
+    intake = intake_state(out, state.get("mode"))
+    if intake and not intake["exists"]:
+        next_steps.append("create questions.md: audit.py init %s --mode %s (keeps findings), then ask the owner"
+                          % (target, state.get("mode")))
+    elif intake and intake["open"]:
+        next_steps.append("ask the owner the open intake questions in questions.md (%s) and record the answers; "
+                          "never fill them from the code" % ", ".join(intake["open"]))
     if not scan:
         next_steps.append("show the tool plan (`audit.py scan --plan`), ask the owner, then run --native-only or --run --tools <ids>")
     if inv.get("databases") and not db:
@@ -6904,6 +7060,7 @@ def cmd_status(args) -> int:
         "database": {"engines": [e.get("label") for e in db.get("engines", [])],
                       "candidates": len(db.get("candidates") or []), "counts": db.get("counts", {})},
         "learning": len(learning.get("entries") or []),
+        "intake": intake,
         "report_stale": stale, "missing_finding_md": missing_md,
         "next": next_steps,
         "playbook": playbook_hints(target, out),
@@ -6934,6 +7091,10 @@ def cmd_status(args) -> int:
         print("Database: %s; %d static candidate(s)" % (
             ", ".join(e.get("label") for e in db.get("engines", [])) or "mixed",
             len(db.get("candidates") or [])))
+    if intake:
+        print("Owner intake: %s" % ("questions.md missing" if not intake["exists"] else "%d of %d answered%s" % (
+            intake["answered"], intake["questions"],
+            ("; open: " + ", ".join(intake["open"])) if intake["open"] else "")))
     print("Learning: %d proposal(s)" % len(learning.get("entries") or []))
     if data.get("rejected"):
         print("Refuted candidates: %d (audit.py reject --list)" % len(data.get("rejected") or []))
