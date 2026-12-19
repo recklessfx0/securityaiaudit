@@ -405,7 +405,7 @@ python3 security-audit/tooling/audit.py deps . --online --euvd --prod-only
 | `audit.py diff <target> --base <ref>` | Scope to a PR or commit range and list likely callers. |
 | `audit.py status <target> [--json]` | Progress, hotspots, and the exact next command. |
 | `audit.py learn <target> --from-report` | Turn unknown stacks and reviewer feedback into proposals and draft modules (`--report --dry-run` previews upstream links). |
-| `audit.py selftest` | Run the bundled 71-test suite (`test_audit.py`). |
+| `audit.py selftest` | Run the bundled 72-test suite (`test_audit.py`). |
 
 > **Windows tip:** use `security-audit\tooling\audit.cmd <command>`. It resolves `py -3`, `python3`, `python`,
 > and python.org installs under `%LOCALAPPDATA%\Programs\Python` / `%ProgramFiles%` (bypassing the Microsoft
@@ -488,7 +488,7 @@ Accuracy is measured, not claimed:
   ```bash
   python3 security-audit/evals/score.py security-audit/evals/seeded/security-audit-report/findings.json
   ```
-- **Toolkit tests:** `test_audit.py` (**71 tests**) + `check-pack.py` (structure, `audit_lib/` integrity,
+- **Toolkit tests:** `test_audit.py` (**72 tests**) + `check-pack.py` (structure, `audit_lib/` integrity,
   MCP version parity, `action.yml` injection guards, schema).
 - **CI:** Linux (`ubuntu-latest`, Python 3.10 &amp; 3.13), Windows (`windows-latest`, Python 3.9 &amp; 3.13),
   and a live composite GitHub Action smoke test.
@@ -577,7 +577,7 @@ security-audit/
   DELEGATION.md                          Hunter / Independent Verifier / Coverage Critic roles
   templates/                             report, finding, coverage, threat model, JSON schemas
   tooling/     audit.py (76-line entry point) · audit_lib/ (21 topic modules) · audit.cmd · tools.json (94 tools)
-               semgrep/custom-rules.yml (19 rules) · check-pack.py · test_audit.py (71 tests) · run-scanners.sh
+               semgrep/custom-rules.yml (19 rules) · check-pack.py · test_audit.py (72 tests) · run-scanners.sh
   evals/       32 seeded vulns across 9 stacks, 12 safe traps, prompt-injection canary, score.py
 ```
 

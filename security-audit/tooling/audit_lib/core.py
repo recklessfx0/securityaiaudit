@@ -421,24 +421,60 @@ def redact_matches(line: str) -> str:
     return out
 
 
+def safe_git(target: Path, *args, stdin: bytes = None, timeout: int = 20, search_parents: bool = False):
+    """Run a read-only git command; returns stdout bytes, or None on failure.
+
+    The target's .git/config is untrusted (an unpacked archive can carry one) and can name programs to run. This
+    disables the pager, fsmonitor, hooks, signature checks, lazy fetches and replace refs. Content filters cannot
+    be switched off by name: call worktree_is_safe() before a command that reads the work tree.
+    """
+    env = dict(os.environ, GIT_NO_LAZY_FETCH="1", GIT_ALLOW_PROTOCOL="none", GIT_TERMINAL_PROMPT="0",
+               GIT_OPTIONAL_LOCKS="0", GIT_NO_REPLACE_OBJECTS="1")
+    for name in ("GIT_DIR", "GIT_WORK_TREE", "GIT_EXTERNAL_DIFF"):
+        env.pop(name, None)
+    if not search_parents:  # a broken .git must not make git fall back to a repository further up
+        env["GIT_CEILING_DIRECTORIES"] = str(Path(target).resolve().parent)
+    cmd = ["git", "--no-pager", "-c", "core.fsmonitor=false", "-c", "core.hooksPath=" + os.devnull,
+           "-c", "log.showSignature=false", "-c", "core.quotepath=off", "-C", str(target)] + list(args)
+    feed = {"input": stdin} if stdin is not None else {"stdin": subprocess.DEVNULL}
+    try:
+        p = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, env=env, timeout=timeout, **feed)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    return p.stdout if p.returncode == 0 else None
+
+
+def worktree_is_safe(target: Path) -> bool:
+    """False when the repository's own config defines a filter: git status/diff would run it on changed files.
+    Filters from the user's global config (e.g. Git LFS) are the user's own programs and stay allowed."""
+    names = safe_git(target, "config", "--local", "--includes", "--name-only", "--list", search_parents=True)
+    if names is None:
+        return False
+    if b"extensions.worktreeconfig" in names.lower():
+        extra = safe_git(target, "config", "--worktree", "--includes", "--name-only", "--list", search_parents=True)
+        if extra is None:
+            return False
+        names += b"\n" + extra
+    return not any(n.lower().startswith(b"filter.") for n in names.splitlines())
+
+
 def git_info(target: Path):
     info = {"is_git": False, "commit": "unknown", "branch": "unknown", "dirty": None, "root": None}
     if not which("git"):
         return info
-    try:
-        top = subprocess.run(["git", "-C", str(target), "rev-parse", "--show-toplevel"],
-                             capture_output=True, text=True, timeout=10)
-        if top.returncode != 0:
-            return info
-        info["is_git"] = True
-        info["root"] = top.stdout.strip()
-        info["commit"] = subprocess.run(["git", "-C", str(target), "rev-parse", "--short", "HEAD"],
-                                        capture_output=True, text=True, timeout=10).stdout.strip() or "unknown"
-        info["branch"] = subprocess.run(["git", "-C", str(target), "rev-parse", "--abbrev-ref", "HEAD"],
-                                        capture_output=True, text=True, timeout=10).stdout.strip() or "unknown"
-        status = subprocess.run(["git", "-C", str(target), "status", "--porcelain"],
-                                capture_output=True, text=True, timeout=20).stdout
-        info["dirty"] = bool(status.strip())
-    except (OSError, subprocess.SubprocessError):
-        pass
+
+    def ask(*args):
+        out = safe_git(target, *args, search_parents=True)
+        return None if out is None else out.decode("utf-8", "replace").strip()
+
+    top = ask("rev-parse", "--show-toplevel")
+    if top is None:
+        return info
+    info["is_git"] = True
+    info["root"] = top
+    info["commit"] = ask("rev-parse", "--short", "HEAD") or "unknown"
+    info["branch"] = ask("rev-parse", "--abbrev-ref", "HEAD") or "unknown"
+    if worktree_is_safe(target):
+        status = ask("status", "--porcelain", "--ignore-submodules=dirty")
+        info["dirty"] = None if status is None else bool(status)
     return info

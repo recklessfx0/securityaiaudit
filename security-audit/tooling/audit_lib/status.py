@@ -41,15 +41,17 @@ def cmd_diff(args) -> int:
         print("error: --base must be a git ref or revision, not an option", file=sys.stderr)
         return 2
     files = []
-    for cmd in (["git", "-C", str(target), "diff", "--name-only", base + "...HEAD"],
-                ["git", "-C", str(target), "diff", "--name-only"],
-                ["git", "-C", str(target), "diff", "--cached", "--name-only"]):
-        try:
-            p = subprocess.run(cmd, capture_output=True, text=True, timeout=60)
-            if p.returncode == 0:
-                files.extend([x.strip() for x in p.stdout.splitlines() if x.strip()])
-        except (OSError, subprocess.SubprocessError):
-            pass
+    scopes = [[base + "...HEAD"], ["--cached"]]
+    if worktree_is_safe(target):
+        scopes.insert(1, [])
+    else:
+        print("warning: this repository's .git/config defines a content filter (a program git would run), so "
+              "unstaged changes were not listed", file=sys.stderr)
+    for scope in scopes:
+        listed = safe_git(target, "diff", "--name-only", "--no-ext-diff", "--no-textconv",
+                          "--ignore-submodules=dirty", *scope, "--", timeout=60, search_parents=True)
+        if listed is not None:
+            files.extend([x.strip() for x in listed.decode("utf-8", "replace").splitlines() if x.strip()])
     files = [f.replace("\\", "/") for f in OrderedDict.fromkeys(files)]
     if not files:
         if args.json:

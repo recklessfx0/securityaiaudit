@@ -10,9 +10,7 @@ Every hit is a hypothesis for raw/git-integrity.txt, not a finding.
 
 from __future__ import annotations
 
-import os
 import re
-import subprocess
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -25,24 +23,6 @@ SIGNED_BASELINE = 3         # older signed commits needed before an unsigned one
 WEB_COMMITTER = "noreply@github.com"  # web merges/rebases are signed and dated by GitHub, not by the author
 TEST_HOOK = re.compile(r"(?:^|/)(?:conftest\.py|package\.json|(?:jest|vitest|playwright)\.[^/]+)$", re.I)
 DOCS_FOLDER = re.compile(r"(?:^|/)(?:docs?|website)/", re.I)
-
-
-def safe_git(target: Path, *args, stdin: bytes = None):
-    """Run a read-only git command without pager, hooks, lazy fetches or replace refs. Bytes, or None on failure."""
-    env = dict(os.environ, GIT_NO_LAZY_FETCH="1", GIT_ALLOW_PROTOCOL="none", GIT_TERMINAL_PROMPT="0",
-               GIT_OPTIONAL_LOCKS="0", GIT_NO_REPLACE_OBJECTS="1",
-               # a broken .git must not make git fall back to a repository further up
-               GIT_CEILING_DIRECTORIES=str(Path(target).resolve().parent))
-    for name in ("GIT_DIR", "GIT_WORK_TREE", "GIT_EXTERNAL_DIFF"):
-        env.pop(name, None)
-    cmd = ["git", "--no-pager", "-c", "core.fsmonitor=false", "-c", "log.showSignature=false",
-           "-c", "core.quotepath=off", "-C", str(target)] + list(args)
-    feed = {"input": stdin} if stdin is not None else {"stdin": subprocess.DEVNULL}
-    try:
-        p = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, env=env, timeout=20, **feed)
-    except (OSError, subprocess.SubprocessError):
-        return None
-    return p.stdout if p.returncode == 0 else None
 
 
 def signed_commits(target: Path, hashes: list) -> set:

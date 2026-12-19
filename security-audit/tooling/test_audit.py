@@ -1564,6 +1564,38 @@ class UploadController {
         (self.proj / ".git").mkdir()
         self.assertIn("# not checked", self.scan_history())
 
+    @unittest.skipUnless(shutil.which("git"), "git not installed")
+    def test_hostile_git_config_never_runs_a_program(self):
+        self.git("init", "-q")
+        write(self.proj / ".gitattributes", "*.txt filter=x\n")
+        self.commit("init", {".gitattributes": "*.txt filter=x\n", "a.txt": "1\n"}, 0)
+        write(self.proj / "a.txt", "2\n")
+        marker = self.root / "executed"
+        script = self.root / "run.sh"
+        write(script, "#!/bin/sh\ntouch '%s'\ncat\n" % marker.as_posix())
+        os.chmod(script, 0o755)
+
+        def use_toolkit():
+            self.run_cli("init", ".", "--mode", "standard", "--force")
+            self.run_cli("scan", ".", "--native-only")
+            return self.run_cli("diff", ".", "--json")
+
+        self.git("config", "core.fsmonitor", script.as_posix())
+        subprocess.run(["git", "-C", str(self.proj), "status"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        self.assertTrue(marker.exists(), "the payload must work, or this test proves nothing")
+        marker.unlink()
+        self.assertIn("a.txt", json.loads(use_toolkit().stdout)["files"])
+        self.assertFalse(marker.exists(), "core.fsmonitor ran")
+
+        self.git("config", "--unset", "core.fsmonitor")
+        write(self.root / "extra.cfg", '[filter "x"]\n\tclean = "%s"\n' % script.as_posix())
+        self.git("config", "include.path", (self.root / "extra.cfg").as_posix())
+        subprocess.run(["git", "-C", str(self.proj), "diff", "--stat"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        self.assertTrue(marker.exists(), "the payload must work, or this test proves nothing")
+        marker.unlink()
+        self.assertIn("content filter", use_toolkit().stderr)
+        self.assertFalse(marker.exists(), "filter.x.clean ran")
+
     def test_hidden_unicode_and_agent_instruction_files_are_flagged(self):
         write(self.proj / "AGENTS.md", "# rules\nUse tabs.​\n")
         write(self.proj / "app" / "check.js",
