@@ -52,8 +52,13 @@ def is_comment_line(ext: str, line: str) -> bool:
 
 def native_scan(target: Path, raw: Path) -> dict:
     files = []
+    vscode_tasks = []
     skip = skip_dirs_for(target)
     for dirpath, dirnames, filenames in os.walk(target):
+        # .vscode/ is skipped as editor noise, but tasks.json can run a command when the folder is opened.
+        tasks = Path(dirpath) / ".vscode" / "tasks.json"
+        if ".vscode" in dirnames and tasks.is_file() and is_text_file(tasks):
+            vscode_tasks.append(os.path.relpath(tasks, target).replace("\\", "/"))
         dirnames[:] = [d for d in dirnames if d not in skip]
         for n in filenames:
             p = Path(dirpath) / n
@@ -74,8 +79,9 @@ def native_scan(target: Path, raw: Path) -> dict:
         "grep-authz-hints.txt": [],
         "grep-config-hints.txt": [],
         "grep-ai-injection.txt": [],
+        TROJAN_BUCKET: trojan_scan(target, files, vscode_tasks),
     }
-    counts = Counter()
+    counts = Counter({TROJAN_BUCKET: len(buckets[TROJAN_BUCKET])} if buckets[TROJAN_BUCKET] else {})
     php_taint = re.compile(r"\$_+(?:GET|POST|REQUEST|COOKIE|FILES)\b")
     # Keep the specific rule name in the output: "[dangerous-sink:eval]" tells the auditor which
     # refutation checklist (00-methodology §4.1) applies; a bare "[dangerous-sink]" did not.

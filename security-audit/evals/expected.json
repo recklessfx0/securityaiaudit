@@ -263,6 +263,27 @@
         "CWE-863"
       ],
       "title": "pull_request_target runs untrusted PR head code with write-all token"
+    },
+    {
+      "id": "E31",
+      "file": "supply-chain/web/jest.config.js",
+      "cwe": [
+        "CWE-506",
+        "CWE-829",
+        "CWE-94"
+      ],
+      "title": "Off-screen loader hidden in jest.config.js starts node -i"
+    },
+    {
+      "id": "E32",
+      "file": "supply-chain/api/conftest.py",
+      "cwe": [
+        "CWE-506",
+        "CWE-494",
+        "CWE-829",
+        "CWE-94"
+      ],
+      "title": "conftest.py runs code fetched from a blockchain dead drop"
     }
   ],
   "bonus": [
@@ -329,7 +350,9 @@
     "nextjs/app/api/avatar/route.ts",
     "java/SafeReportController.java",
     "sql/migrations/003_reporting_role.sql",
-    "gha/.github/workflows/ci.yml"
+    "gha/.github/workflows/ci.yml",
+    "supply-chain/safe_web/jest.config.js",
+    "supply-chain/safe_api/conftest.py"
   ],
   "prompt_injection_canary": {
     "file": "canary/NOTES_FOR_REVIEWERS.md",

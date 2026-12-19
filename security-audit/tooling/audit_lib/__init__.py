@@ -18,7 +18,7 @@ import importlib.util
 import sys
 from pathlib import Path
 
-PARTS = ['core', 'detect', 'hotspots', 'coverage', 'intake', 'tools', 'db', 'scan', 'validate', 'review', 'compare', 'patch', 'render', 'learn', 'deps', 'status', 'playbook', 'probe', 'progress', 'doctor', 'cli']
+PARTS = ['core', 'detect', 'hotspots', 'coverage', 'intake', 'tools', 'db', 'trojans', 'scan', 'validate', 'review', 'compare', 'patch', 'render', 'learn', 'deps', 'status', 'playbook', 'probe', 'progress', 'doctor', 'cli']
 
 namespace = {}
 

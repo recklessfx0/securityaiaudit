@@ -23,6 +23,23 @@ P1 direct / P2 transitive; dev-only one level lower. Then adjust by **reachabili
 - Prioritise by **reachability** (is the vulnerable function called?), exposure, EPSS, CISA KEV. Say "reachable: yes/no/unknown".
 - Flag: unmaintained packages, single-maintainer critical deps, typosquat-looking names, packages from git URLs/tarballs, `*`/`latest` ranges, copied/vendored libs (jQuery 1.x, old TinyMCE/CKEditor, outdated WP plugins), CDN scripts without SRI, install scripts, dependency confusion (internal names on public registries).
 
+## Pre-build untrusted repo & "Contagious Interview" triage
+Use this **before** `npm install`, `npm run build`, `jest`, `pytest` or "Trust this folder" on a take-home test,
+a recruiter's repo or any unfamiliar clone. Scan first: `audit.py scan <target> --native-only` executes nothing
+from the target and writes `raw/grep-supply-chain-trojans.txt` (hypotheses; REFUTE each one).
+| Rule (`[supply-chain:…]`) | What to check |
+|---|---|
+| `offscreen-whitespace-code` | Scroll to the reported column or turn on word wrap; diffs and editors look empty there |
+| `stealth-node-stdin`, `stealth-detached-child`, `python-spawns-node-from-temp` | Why does a config or test file start a hidden process? |
+| `blockchain-dead-drop`, `plaintext-http-443`, `decoded-dynamic-exec` | Where do the bytes come from, and are they executed? |
+| `npm-script-runs-flagged-file`, `download-piped-to-shell`, `vscode-task-on-folder-open` | What runs, and on which command or editor event? |
+- Run take-home assignments only in a disposable VM with no wallets, SSH keys, browser profiles or cloud credentials.
+- Read `conftest.py`, `setup.py`, every `*.config.*`, Tailwind/PostCSS/Vite plugins, `package.json` scripts and the files they run, and `.vscode/tasks.json`. Keep the editor in restricted mode until then.
+- On GitHub, open the repo's **Activity** view: look for force-pushes, and old-dated commits that were pushed recently.
+- Check recommended VS Code extensions (`.vscode/extensions.json`) for unknown publishers before installing.
+- If a loader already ran: disconnect the machine, rotate every credential it could reach from a clean device, and check your own repos for unexpected force-pushes.
+- No hits is not proof of safety: the sweep reads known hook files and the scripts they name, not every imported helper or installed package.
+
 ## CI/CD pipeline review (GitHub Actions / GitLab CI / Jenkins)
 - Actions pinned to **full commit SHA**; no `pull_request_target` + checkout of PR head with secrets; least-privilege `permissions:` (default read); no `${{ github.event.* }}` interpolated into `run:` (script injection); secrets not echoed; OIDC instead of long-lived cloud keys; self-hosted runners isolated; branch protection + required reviews + signed commits for release branches; artefact provenance (SLSA L2+ via `slsa-github-generator`/`attest-build-provenance`), cosign signatures, SBOM published.
 - Deploy: no `curl | bash`, no secrets in build args, deploy keys scoped read-only, rollback plan, staging≠prod secrets, webhooks authenticated, FTP/SFTP creds not in repo.
