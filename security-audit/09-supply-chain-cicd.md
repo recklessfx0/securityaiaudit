@@ -33,6 +33,16 @@ from the target and writes `raw/grep-supply-chain-trojans.txt` (hypotheses; REFU
 | `stealth-node-stdin`, `stealth-detached-child`, `python-spawns-node-from-temp` | Why does a config or test file start a hidden process? |
 | `blockchain-dead-drop`, `plaintext-http-443`, `decoded-dynamic-exec` | Where do the bytes come from, and are they executed? |
 | `npm-script-runs-flagged-file`, `download-piped-to-shell`, `vscode-task-on-folder-open` | What runs, and on which command or editor event? |
+
+The same scan reads the last 30 local commits and writes `raw/git-integrity.txt`. It only reports commits that touch
+build/test bootstrap files, and it works only when the target folder itself contains `.git`:
+| Rule (`[git-integrity:…]`) | What to check |
+|---|---|
+| `signature-drop` | Why is this commit unsigned when earlier ones are signed? Ask the author through another channel |
+| `late-rewrite`, `author-date-in-future`, `older-than-parent` | Amend, rebase or a changed clock? Compare with GitHub's Activity view |
+| `quiet-bootstrap-change` | Read the diff: a `test:` or `docs:` commit changed how the project builds or starts |
+
+Signatures are detected, not verified: verifying would run the `gpg.program` set in the repo's own `.git/config`.
 - Run take-home assignments only in a disposable VM with no wallets, SSH keys, browser profiles or cloud credentials.
 - Read `conftest.py`, `setup.py`, every `*.config.*`, Tailwind/PostCSS/Vite plugins, `package.json` scripts and the files they run, and `.vscode/tasks.json`. Keep the editor in restricted mode until then.
 - On GitHub, open the repo's **Activity** view: look for force-pushes, and old-dated commits that were pushed recently.
