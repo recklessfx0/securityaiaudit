@@ -54,6 +54,7 @@ High-resolution MP4 recording (22s, 1280×720): [`docs/media/demo.mp4`](docs/med
 - [Key capabilities](#key-features)
   - [Dependencies &amp; database audit](#dependencies-and-database-audit)
   - [Verified fix patches &amp; baseline comparison](#verified-fix-patches-and-baseline-comparison)
+  - [Pre-build repo trojan defense (PolinRider / Contagious Interview)](#pre-build-repo-trojan-defense-polinrider--contagious-interview)
 - [Report output &amp; CI / SARIF](#report-output)
 - [How-to guides](#how-to-guides)
 - [Real-world scenarios](#real-world-scenarios)
@@ -233,6 +234,37 @@ mutating your working tree, and flagging overlapping hunks across findings). For
 `FIXED`, `MISSING`, or `REFUTED` and carries over unchanged refutations.
 
 ![Simulation: audit.py patch in-memory diff verification and audit.py compare baseline diff](docs/media/demo-patch-compare.gif)
+
+### Pre-build repo trojan defense (PolinRider / Contagious Interview)
+
+Developer-targeted supply-chain worms like **PolinRider / Contagious Interview (UNC5342)** hide malware inside
+take-home interview assignments, unfamiliar forks, and hijacked PR branches. Instead of using `npm postinstall`,
+the loader hides hundreds of tabs off-screen in `api.js` or `jest.config.js`, embeds a blockchain dead-drop
+fetcher in `conftest.py` or `tailwind.config.js`, spawns a hidden `node -i` child process, or rewrites a
+repository's history via `git commit --amend` + force-push — executing the moment you run `npm run build`,
+`pytest`, `jest`, or click *"Trust this folder"* in VS Code.
+
+Run `audit.py scan <target> --native-only` **before** building, testing, or trusting any unfamiliar clone. It
+executes **zero** code from the target — not even hostile programs hidden in `.git/config` (`core.fsmonitor`,
+`gpg.program`, `filter.*`, `include.path`) — and writes `raw/grep-supply-chain-trojans.txt` and
+`raw/git-integrity.txt`:
+
+| Attack technique (PolinRider / Contagious Interview) | What `audit.py scan --native-only` detects |
+|---|---|
+| **300+ tabs pushing code off-screen** in `api.js` / `jest.config.js` so diffs look empty | `[supply-chain:offscreen-whitespace-code]` (column offset + redacted snippet; ignores normal formatting &amp; `*.min.js`) |
+| **Auto-executed build &amp; test hooks** (`conftest.py`, `jest/vitest/tailwind/vite/webpack/next/postcss.config.*`, `setup.py`, `.vscode/tasks.json`, `package.json` scripts) | `[supply-chain:blockchain-dead-drop]`, `[supply-chain:stealth-node-stdin]` (`node -i`), `[supply-chain:stealth-detached-child]` (`detached` + `windowsHide`), `[supply-chain:python-spawns-node-from-temp]`, `[supply-chain:plaintext-http-443]`, `[supply-chain:decoded-dynamic-exec]`, `[supply-chain:download-piped-to-shell]`, `[supply-chain:vscode-task-on-folder-open]`, `[supply-chain:npm-script-runs-flagged-file]` |
+| **Amended &amp; force-pushed worm commits** (`temp_auto_push.bat` keeping message/date, dropping signatures) | `[git-integrity:signature-drop]`, `[git-integrity:late-rewrite]`, `[git-integrity:older-than-parent]`, `[git-integrity:author-date-in-future]`, `[git-integrity:quiet-bootstrap-change]` |
+| **Hostile `.git/config` RCE** (`core.fsmonitor`, `gpg.program`, `filter.*.clean`, `include.path`) | Blocked by `safe_git()` and `worktree_is_safe()`; signatures are read from raw commit headers (`git cat-file --batch`), never via `gpg.program` |
+
+```bash
+# Screen an unfamiliar clone or take-home repo BEFORE running npm install / build / pytest:
+python3 security-audit/tooling/audit.py init /path/to/clone --mode triage
+python3 security-audit/tooling/audit.py scan /path/to/clone --native-only
+# Check raw/grep-supply-chain-trojans.txt, raw/git-integrity.txt, and raw/grep-ai-injection.txt
+```
+
+Full triage checklist (including VM isolation and GitHub Activity force-push checks):
+[`security-audit/09-supply-chain-cicd.md`](security-audit/09-supply-chain-cicd.md).
 
 ---
 
@@ -576,7 +608,7 @@ security-audit/
   learning/                              proposal and review templates
   DELEGATION.md                          Hunter / Independent Verifier / Coverage Critic roles
   templates/                             report, finding, coverage, threat model, JSON schemas
-  tooling/     audit.py (76-line entry point) · audit_lib/ (21 topic modules) · audit.cmd · tools.json (94 tools)
+  tooling/     audit.py (76-line entry point) · audit_lib/ (23 topic modules) · audit.cmd · tools.json (94 tools)
                semgrep/custom-rules.yml (19 rules) · check-pack.py · test_audit.py (72 tests) · run-scanners.sh
   evals/       32 seeded vulns across 9 stacks, 12 safe traps, prompt-injection canary, score.py
 ```
