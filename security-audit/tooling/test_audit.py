@@ -1491,6 +1491,111 @@ class UploadController {
         write(self.proj / "package.json", "{ not json")
         self.assertEqual(self.scan_trojans(), "")
 
+    def git(self, *args, stdin=None):
+        p = subprocess.run(["git", "-C", str(self.proj)] + list(args), input=stdin, check=True,
+                           stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        return p.stdout.decode().strip()
+
+    def commit(self, subject, files, day, authored=None, signed=False, committer="dev@example.com"):
+        """Write a commit object directly: no identity, keys or hooks needed, and every date is exact."""
+        for rel, text in files.items():
+            write(self.proj / rel, text)
+            self.git("add", "-f", "--", rel)
+        base = 1700000000
+        head = subprocess.run(["git", "-C", str(self.proj), "rev-parse", "-q", "--verify", "HEAD"],
+                              stdout=subprocess.PIPE).stdout.decode().strip()
+        lines = ["tree " + self.git("write-tree")] + (["parent " + head] if head else [])
+        lines.append("author Dev <dev@example.com> %d +0000" % (base + 86400 * (day if authored is None else authored)))
+        lines.append("committer C <%s> %d +0000" % (committer, base + 86400 * day))
+        if signed:
+            lines.append("gpgsig -----BEGIN PGP SIGNATURE-----\n \n fake\n -----END PGP SIGNATURE-----")
+        sha = self.git("hash-object", "-t", "commit", "-w", "--stdin", stdin=("\n".join(lines) + "\n\n" + subject + "\n").encode())
+        self.git("update-ref", "HEAD", sha)
+        return sha[:12]
+
+    def scan_history(self):
+        self.init()
+        self.run_cli("scan", ".", "--native-only")
+        return (self.proj / "security-audit-report" / "raw" / "git-integrity.txt").read_text(encoding="utf-8")
+
+    @unittest.skipUnless(shutil.which("git"), "git not installed")
+    def test_git_integrity_flags_rewritten_unsigned_and_backdated_commits(self):
+        self.git("init", "-q")
+        for day in range(4):
+            self.commit("feat: step %d" % day, {"a.txt": str(day)}, day, signed=True)
+        drop = self.commit("fix: x", {"jest.config.js": "1"}, 5)
+        late = self.commit("feat: y", {"conftest.py": "1"}, 40, authored=6, signed=True)
+        back = self.commit("feat: z", {"package.json": "{}"}, 20, signed=True)
+        future = self.commit("feat: f", {"setup.py": "1"}, 41, authored=60, signed=True)
+        docs = self.commit("docs: typo \x1b[2J AKIAABCDEFGHIJKLMNOP", {"tailwind.config.js": "1"}, 42, signed=True)
+        # A hostile .git/config must not make the sweep run a program.
+        marker = self.root / "executed"
+        write(self.root / "gpg.sh", "#!/bin/sh\ntouch '%s'\n" % marker.as_posix())
+        os.chmod(self.root / "gpg.sh", 0o755)
+        self.git("config", "gpg.program", (self.root / "gpg.sh").as_posix())
+        self.git("config", "log.showSignature", "true")
+        out = self.scan_history()
+        self.assertFalse(marker.exists())
+        hits = {(l.split()[1], l.split("[git-integrity:")[1].split("]")[0])
+                for l in out.splitlines() if not l.startswith("#")}
+        self.assertEqual(hits, {(drop, "signature-drop"), (late, "late-rewrite"), (back, "older-than-parent"),
+                                (future, "author-date-in-future"), (docs, "quiet-bootstrap-change")})
+        self.assertNotIn("\x1b", out)
+        self.assertNotIn("AKIAABCDEFGHIJKLMNOP", out)
+
+    @unittest.skipUnless(shutil.which("git"), "git not installed")
+    def test_git_integrity_ignores_ordinary_history(self):
+        self.git("init", "-q")
+        self.commit("init", {"package.json": "{}"}, 0)
+        for day in range(1, 5):  # web merges are signed by the host; the author never signs
+            self.commit("Merge #%d" % day, {"a.txt": str(day)}, day, signed=True, committer="noreply@github.com")
+        self.commit("feat: deps", {"package.json": "{ }"}, 5)
+        self.commit("test: add fixture", {"conftest.py": "1", "jest.config.js": "1", "package.json": "{  }"}, 6)
+        self.commit("docs: site", {"docs/next.config.js": "1"}, 7)
+        self.commit("fix: rebased", {"vite.config.js": "1"}, 10, authored=8)
+        self.commit("feat: squash", {"setup.py": "1"}, 40, authored=11, signed=True, committer="noreply@github.com")
+        self.commit("docs: old note", {"b.txt": "1"}, 90, authored=12)  # no bootstrap file
+        out = self.scan_history()
+        self.assertEqual([l for l in out.splitlines() if not l.startswith("#")], [])
+        self.assertIn("# checked the last 11 commit(s)", out)
+
+    def test_git_integrity_never_fails_without_usable_history(self):
+        self.assertIn("# not checked: no .git", self.scan_history())
+        (self.proj / ".git").mkdir()
+        self.assertIn("# not checked", self.scan_history())
+
+    @unittest.skipUnless(shutil.which("git"), "git not installed")
+    def test_hostile_git_config_never_runs_a_program(self):
+        self.git("init", "-q")
+        write(self.proj / ".gitattributes", "*.txt filter=x\n")
+        self.commit("init", {".gitattributes": "*.txt filter=x\n", "a.txt": "1\n"}, 0)
+        write(self.proj / "a.txt", "2\n")
+        marker = self.root / "executed"
+        script = self.root / "run.sh"
+        write(script, "#!/bin/sh\ntouch '%s'\ncat\n" % marker.as_posix())
+        os.chmod(script, 0o755)
+
+        def use_toolkit():
+            self.run_cli("init", ".", "--mode", "standard", "--force")
+            self.run_cli("scan", ".", "--native-only")
+            return self.run_cli("diff", ".", "--json")
+
+        self.git("config", "core.fsmonitor", script.as_posix())
+        subprocess.run(["git", "-C", str(self.proj), "status"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        self.assertTrue(marker.exists(), "the payload must work, or this test proves nothing")
+        marker.unlink()
+        self.assertIn("a.txt", json.loads(use_toolkit().stdout)["files"])
+        self.assertFalse(marker.exists(), "core.fsmonitor ran")
+
+        self.git("config", "--unset", "core.fsmonitor")
+        write(self.root / "extra.cfg", '[filter "x"]\n\tclean = "%s"\n' % script.as_posix())
+        self.git("config", "include.path", (self.root / "extra.cfg").as_posix())
+        subprocess.run(["git", "-C", str(self.proj), "diff", "--stat"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        self.assertTrue(marker.exists(), "the payload must work, or this test proves nothing")
+        marker.unlink()
+        self.assertIn("content filter", use_toolkit().stderr)
+        self.assertFalse(marker.exists(), "filter.x.clean ran")
+
     def test_hidden_unicode_and_agent_instruction_files_are_flagged(self):
         write(self.proj / "AGENTS.md", "# rules\nUse tabs.​\n")
         write(self.proj / "app" / "check.js",

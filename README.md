@@ -374,7 +374,7 @@ python3 security-audit/tooling/audit.py deps . --online --euvd --prod-only
 | **5. Inherited legacy PHP + MySQL app** | `/security-audit deep` + `audit.py db .` | Raw SQL, float money columns, missing keys, N+1 loops, and explicit unreviewed-folder gaps. |
 | **6. Client engagement / freelance audit** | `deep` mode + `finish . --html` | Client-ready offline `REPORT.html` + `REPORT.md` + coverage ledger, git-ignored by default. |
 | **7. CRA / NIS2 / PCI DSS preparation** | `standard`/`deep` + `deps --euvd` | ASVS 5.0, CWE, CVSS v4, ENISA EUVD IDs, and machine-readable `summary.json`. |
-| **8. Screening an unfamiliar repo before using AI agents** | `audit.py scan . --native-only` | `raw/grep-ai-injection.txt` flags bidi/Unicode-tag backdoors, prompt injection, and `curl \| sh` in agent rule files; `raw/grep-supply-chain-trojans.txt` flags off-screen code and loaders in build/test hooks. |
+| **8. Screening an unfamiliar repo before using AI agents** | `audit.py scan . --native-only` | `raw/grep-ai-injection.txt` flags bidi/Unicode-tag backdoors, prompt injection, and `curl \| sh` in agent rule files; `raw/grep-supply-chain-trojans.txt` flags off-screen code and loaders in build/test hooks; `raw/git-integrity.txt` flags unsigned, rewritten or backdated commits to those files. |
 
 ---
 
@@ -386,7 +386,7 @@ python3 security-audit/tooling/audit.py deps . --online --euvd --prod-only
 | `audit.py modules <target>` | Detect stack &amp; features; print exact modules to load, with reasons (`--json`). |
 | `audit.py init <target> --mode <mode>` | Create report skeleton (`findings.json`, `coverage.json`, `questions.md`, `raw/`); keeps existing work unless `--force`. |
 | `audit.py detect <target> --write` | Write `inventory.json` / `.md`: routes, entry points, ranked hotspots, risky files, trust boundaries. |
-| `audit.py scan <target> --native-only` | Built-in sweeps only: comment-aware sinks, redacted secrets, authz/config hints, AI-injection, repo trojans, risky files. |
+| `audit.py scan <target> --native-only` | Built-in sweeps only: comment-aware sinks, redacted secrets, authz/config hints, AI-injection, repo trojans, commit integrity, risky files. |
 | `audit.py scan <target> --plan` | Show applicable optional tools + `playbook.json` next-step hints; runs nothing. |
 | `audit.py scan <target> --run --tools <ids>` | Run owner-approved tools with timeouts (`--tool-timeout`), failure classification, and 24 h cache (`--no-cache`). |
 | `audit.py tools [--installed]` | Show the 94-tool cross-platform catalogue (`--json`, `--markdown`, `--consent`). |
@@ -405,7 +405,7 @@ python3 security-audit/tooling/audit.py deps . --online --euvd --prod-only
 | `audit.py diff <target> --base <ref>` | Scope to a PR or commit range and list likely callers. |
 | `audit.py status <target> [--json]` | Progress, hotspots, and the exact next command. |
 | `audit.py learn <target> --from-report` | Turn unknown stacks and reviewer feedback into proposals and draft modules (`--report --dry-run` previews upstream links). |
-| `audit.py selftest` | Run the bundled 68-test suite (`test_audit.py`). |
+| `audit.py selftest` | Run the bundled 72-test suite (`test_audit.py`). |
 
 > **Windows tip:** use `security-audit\tooling\audit.cmd <command>`. It resolves `py -3`, `python3`, `python`,
 > and python.org installs under `%LOCALAPPDATA%\Programs\Python` / `%ProgramFiles%` (bypassing the Microsoft
@@ -488,7 +488,7 @@ Accuracy is measured, not claimed:
   ```bash
   python3 security-audit/evals/score.py security-audit/evals/seeded/security-audit-report/findings.json
   ```
-- **Toolkit tests:** `test_audit.py` (**68 tests**) + `check-pack.py` (structure, `audit_lib/` integrity,
+- **Toolkit tests:** `test_audit.py` (**72 tests**) + `check-pack.py` (structure, `audit_lib/` integrity,
   MCP version parity, `action.yml` injection guards, schema).
 - **CI:** Linux (`ubuntu-latest`, Python 3.10 &amp; 3.13), Windows (`windows-latest`, Python 3.9 &amp; 3.13),
   and a live composite GitHub Action smoke test.
@@ -577,7 +577,7 @@ security-audit/
   DELEGATION.md                          Hunter / Independent Verifier / Coverage Critic roles
   templates/                             report, finding, coverage, threat model, JSON schemas
   tooling/     audit.py (76-line entry point) · audit_lib/ (21 topic modules) · audit.cmd · tools.json (94 tools)
-               semgrep/custom-rules.yml (19 rules) · check-pack.py · test_audit.py (68 tests) · run-scanners.sh
+               semgrep/custom-rules.yml (19 rules) · check-pack.py · test_audit.py (72 tests) · run-scanners.sh
   evals/       32 seeded vulns across 9 stacks, 12 safe traps, prompt-injection canary, score.py
 ```
 

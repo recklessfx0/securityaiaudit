@@ -163,6 +163,10 @@ def native_scan(target: Path, raw: Path) -> dict:
 
     for name, lines in buckets.items():
         write_text(raw / name, "\n".join(lines[:2000]) + ("\n" if lines else ""))
+    commit_lines, notes = git_integrity(target)
+    write_text(raw / GIT_INTEGRITY_FILE, "\n".join(notes + commit_lines) + "\n")
+    if commit_lines:
+        counts[GIT_INTEGRITY_FILE] = len(commit_lines)
     write_text(raw / "inventory.txt", "\n".join(
         ["files by extension:"] +
         ["%6d  .%s" % (n, e or "(none)") for e, n in Counter(
@@ -170,7 +174,7 @@ def native_scan(target: Path, raw: Path) -> dict:
     risky = [f for f in files if any(glob_match(f, p) for p in RISKY_FILE_PATTERNS)]
     write_text(raw / "risky-files.txt", "\n".join(risky[:500]) + ("\n" if risky else ""))
     return {"files_scanned": len(files), "findings": dict(counts),
-            "outputs": [k for k, v in buckets.items() if v], "risky_files": len(risky),
+            "outputs": [k for k, v in buckets.items() if v] + ([GIT_INTEGRITY_FILE] if commit_lines else []), "risky_files": len(risky),
             "comment_sink_lines_skipped": comment_skips}
 
 
@@ -400,7 +404,7 @@ def cmd_scan(args) -> int:
     native = native_scan(target, raw)
     native["redacted_files"] = redact_raw_outputs(raw)
     rows.append({"tool": "native-grep", "result": "ran", "class": "ok", "version": "built-in",
-                 "output": "grep-*.txt, risky-files.txt, inventory.txt",
+                 "output": "grep-*.txt, git-integrity.txt, risky-files.txt, inventory.txt",
                  "note": "%d files; %d hits; %d raw file(s) re-redacted%s" % (
                      native["files_scanned"], sum(native["findings"].values()), native["redacted_files"],
                      ("; filtered %d self-finding(s)" % filtered_self) if filtered_self else "")})
